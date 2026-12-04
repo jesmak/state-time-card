@@ -1,6 +1,6 @@
 {
     "name": "state-time-card",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "Home Assistant dashboard card for how much of each day an entity spent in each of its states, with today's timeline and daily bars",
     "keywords": [
         "home-assistant",

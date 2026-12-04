@@ -67,9 +67,10 @@ A state written as an object takes these:
   state, the first state's share of the time counted.
 - **Today's timeline** from midnight to now, or the clicked day's, each counted state in its colour. A state not counted, and time with no
   data, is hatched. Hovering over a stretch shows its state and times.
-- **A bar per day** over the range chosen with the chips, the states stacked, with a line every four hours. Hovering
-  over a bar shows the day's time in each state. A day before the history starts has no bar.
-- **Each state's average** per day, today left out as it isn't over yet, and a legend.
+- **A bar per day** over the range chosen with the chips, the states stacked, with a line every four hours and the
+  states' legend in the chart's corner. Hovering over a bar shows the day's time in each state. A day before the
+  history starts has no bar.
+- **Each state's average** per day, today left out as it isn't over yet, and what the timeline's hatching stands for.
 
 Clicking a bar shows its day at the top instead of today, its time in each state and its timeline from midnight to
 midnight, and outlines the bar. Clicking it again, or today's bar, goes back to today, and so does changing the range or

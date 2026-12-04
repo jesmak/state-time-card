@@ -72,6 +72,11 @@ const TICK_INTERVAL = MINUTE;
 const LABEL_EVERY: Record<number, number> = { 14: 2, 30: 5, 60: 10, 90: 15 };
 /** The bars' grid lines are this many hours apart. */
 const GRID_HOURS = 4;
+/** The chart's own height: the bars at their least and the dates under them. */
+const CHART_PX = 112;
+/** The most of the chart's height kept clear for its legend, and the legend's gap to the chart's edge. */
+const LEGEND_SHARE = 0.3;
+const NUMBER_GAP = 3;
 
 /** The domains whose entities are on or off, for the card picker's first entity. */
 const ON_OFF_DOMAINS = ["switch", "input_boolean", "binary_sensor", "light", "fan"];
@@ -124,6 +129,8 @@ export class StateTimeCard extends LitElement {
     /** Held to rows set in the layout tab, and whether the bars grow into the room there rather than the parts spreading out. */
     @state() private held = false;
     @state() private grows = false;
+    /** The share of the chart's height its legend takes. */
+    @state() private headroom = 0;
 
     /** What the last answers were asked for, to know when to ask again. */
     private asked?: Asked;
@@ -455,50 +462,63 @@ export class StateTimeCard extends LitElement {
     private renderBars(series: Series[], days: Day[], shown: number): TemplateResult {
         const today = days[days.length - 1].day;
         const totals = days.map((_, index) => series.reduce((sum, entry) => sum + (entry.hours[index] ?? 0), 0));
-        const top = Math.max(GRID_HOURS, Math.ceil(Math.max(...totals) / GRID_HOURS) * GRID_HOURS);
+        // High enough for the bars to end under the legend.
+        const clear = Math.max(...totals) / (1 - Math.min(this.headroom, LEGEND_SHARE));
+        const top = Math.max(GRID_HOURS, Math.ceil(clear / GRID_HOURS) * GRID_HOURS);
         const gap = days.length > 30 ? 1 : days.length > 14 ? 2 : 3;
         const every = LABEL_EVERY[days.length] ?? 5;
+        // At most three numbers, counted down from the top, each beside its line.
+        const step = Math.ceil(top / GRID_HOURS / 4) * GRID_HOURS;
         const grid = [];
+        const numbers = [];
         for (let hours = GRID_HOURS; hours < top; hours += GRID_HOURS) {
-            grid.push(
-                html`<div class="grid" style="bottom: ${(100 * hours) / top}%"><span>${hours} ${this.text("card.hours")}</span></div>`,
-            );
+            const at = (100 * hours) / top;
+            grid.push(html`<i class="grid" style="bottom: ${at}%"></i>`);
+            if ((top - hours) % step === 0) {
+                numbers.push(html`<span style="bottom: ${at}%">${hours} ${this.text("card.hours")}</span>`);
+            }
         }
         return html`
             <div class="chart">
-                <div class="bars" style="gap: ${gap}px">
-                    ${grid}
-                    ${days.map((day, index) => {
-                        const known = series.some((entry) => entry.hours[index] !== null);
-                        const tip = [
-                            this.dateText(day.time, { weekday: "short", day: "numeric", month: "numeric" }),
-                            ...(known
-                                ? series.map(
-                                      (entry) =>
-                                          `${entry.name} ${entry.hours[index] === null ? "–" : this.duration(entry.hours[index] ?? 0)}`,
-                                  )
-                                : [this.text("card.no_data")]),
-                        ].join("\n");
-                        return html`<button
-                            class=${index === shown ? "day shown" : "day"}
-                            title=${tip}
-                            aria-label=${tip}
-                            aria-pressed=${index === shown}
-                            @click=${() => this.choose(day, today)}
-                        >
-                            ${series.map(
-                                (entry) =>
-                                    html`<div
-                                        style="height: ${(100 * (entry.hours[index] ?? 0)) / top}%; background: ${entry.color}"
-                                    ></div>`,
-                            )}
-                        </button>`;
-                    })}
+                <div class="plot">
+                    <div class="bars" style="gap: ${gap}px; --clear: ${100 * Math.min(this.headroom, LEGEND_SHARE)}%">
+                        ${grid}
+                        ${days.map((day, index) => {
+                            const known = series.some((entry) => entry.hours[index] !== null);
+                            const tip = [
+                                this.dateText(day.time, { weekday: "short", day: "numeric", month: "numeric" }),
+                                ...(known
+                                    ? series.map(
+                                          (entry) =>
+                                              `${entry.name} ${entry.hours[index] === null ? "–" : this.duration(entry.hours[index] ?? 0)}`,
+                                      )
+                                    : [this.text("card.no_data")]),
+                            ].join("\n");
+                            return html`<button
+                                class=${index === shown ? "day shown" : "day"}
+                                title=${tip}
+                                aria-label=${tip}
+                                aria-pressed=${index === shown}
+                                @click=${() => this.choose(day, today)}
+                            >
+                                ${series.map(
+                                    (entry) =>
+                                        html`<div
+                                            style="height: ${(100 * (entry.hours[index] ?? 0)) / top}%; background: ${entry.color}"
+                                        ></div>`,
+                                )}
+                            </button>`;
+                        })}
+                        <div class="legend inside">
+                            ${series.map((entry) => html`<span><i style="background: ${entry.color}"></i>${entry.name}</span>`)}
+                        </div>
+                    </div>
+                    <div class="scale">${numbers}</div>
                 </div>
                 <div class="labels" style="gap: ${gap}px">
                     ${days.map(
                         (day, index) =>
-                            html`<span
+                            html`<span class=${index === days.length - 1 ? "last" : index === 0 ? "first" : ""}
                                 >${(days.length - 1 - index) % every === 0 ? this.dateText(day.time, { day: "numeric", month: "numeric" }) : ""}</span
                             >`,
                     )}
@@ -529,7 +549,6 @@ export class StateTimeCard extends LitElement {
                         : nothing
                 }
                 <div class="legend">
-                    ${series.map((entry) => html`<span><i style="background: ${entry.color}"></i>${entry.name}</span>`)}
                     <span><i class="other"></i>${this.text("card.other")}</span>
                 </div>
             </div>
@@ -573,9 +592,8 @@ export class StateTimeCard extends LitElement {
     private minimumHeight(): number {
         const count = this.config ? statesOf(this.config).length : 1;
         const figures = Math.ceil((count + (count > 1 ? 1 : 0)) / 3) * 50;
-        const legend = Math.ceil((count + 1) / 3) * 18;
         // Padding 32 and border 2, the head 24, the timeline 32, the chips 28, the bars 112, the averages 18 and five gaps of 12.
-        return 34 + 24 + figures + 32 + 28 + 112 + 18 + legend + 6 * 12;
+        return 34 + 24 + figures + 32 + 28 + 112 + 18 + 18 + 6 * 12;
     }
 
     private scheduleFill(): void {
@@ -598,11 +616,20 @@ export class StateTimeCard extends LitElement {
         const held = this.layout === "grid" && typeof rows === "number";
         const limit = fillLimit(this.config, this.layout, this.minimumHeight());
         const scale = drawnScale(card);
+        const legend = card.querySelector<HTMLElement>(".legend.inside");
+        const plot = card.querySelector<HTMLElement>(".bars");
+        const headroom =
+            legend && plot?.clientHeight ? Math.round((100 * (legend.offsetHeight + 2 * NUMBER_GAP)) / plot.clientHeight) / 100 : 0;
+        if (headroom !== this.headroom) this.headroom = headroom;
         const style = getComputedStyle(card);
         const parts = [...content.children] as HTMLElement[];
         const gap = parseFloat(getComputedStyle(content).rowGap) || 0;
         const needed =
-            parts.reduce((sum, part) => sum + part.getBoundingClientRect().height / scale, 0) +
+            // The chart counts for its own height, not the height it has grown to, or a grown one would need no room to grow.
+            parts.reduce(
+                (sum, part) => sum + (part.classList.contains("chart") ? CHART_PX : part.getBoundingClientRect().height / scale),
+                0,
+            ) +
             gap * (parts.length - 1) +
             (parseFloat(style.paddingTop) || 0) +
             (parseFloat(style.paddingBottom) || 0) +
@@ -631,6 +658,12 @@ export class StateTimeCard extends LitElement {
 
     static get styles(): CSSResultGroup {
         return css`
+            :host {
+                --plot-ground: color-mix(in srgb, var(--secondary-text-color) 6%, transparent);
+                --plot-border: color-mix(in srgb, var(--secondary-text-color) 22%, transparent);
+                --plot-grid: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
+                --plot-radius: 7px;
+            }
             ha-card {
                 display: flex;
                 flex-direction: column;
@@ -672,8 +705,7 @@ export class StateTimeCard extends LitElement {
             .ticks,
             .labels,
             .averages,
-            .legend,
-            .grid span {
+            .legend {
                 color: var(--secondary-text-color);
             }
             .date {
@@ -723,7 +755,7 @@ export class StateTimeCard extends LitElement {
                 height: 14px;
                 border-radius: 4px;
                 overflow: hidden;
-                border: 1px solid var(--divider-color);
+                border: 1px solid var(--plot-border);
                 box-sizing: border-box;
             }
             .past {
@@ -782,23 +814,63 @@ export class StateTimeCard extends LitElement {
                 outline: 2px solid var(--primary-color);
                 outline-offset: 1px;
             }
+            @media (hover: hover) {
+                .chip:not(.on):hover {
+                    border-color: var(--secondary-text-color);
+                }
+                .day:hover {
+                    background: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
+                }
+            }
             .chart {
                 display: flex;
                 flex-direction: column;
                 min-height: 112px;
             }
-            /* The hour labels of the grid have a gutter of their own on the right, so they never sit on a bar. */
-            .bars,
+            /* The hours have a gutter of their own on the right, so they never sit on a bar. */
+            .plot {
+                flex: 1 1 auto;
+                display: flex;
+                min-height: 96px;
+            }
+            /* Under the bars, inside the chart's border and its padding. */
             .labels {
-                margin-right: 30px;
+                margin-right: 36px;
+                padding: 0 5px;
+            }
+            .scale {
+                position: relative;
+                flex: none;
+                width: 32px;
+                margin: 1px 0 1px 4px;
+            }
+            /* Each as wide as the gutter, centred on its line. */
+            .scale span {
+                position: absolute;
+                left: 0;
+                right: 0;
+                transform: translateY(50%);
+                border-radius: 3px;
+                font-size: 10.5px;
+                line-height: 15px;
+                text-align: center;
+                white-space: nowrap;
+                font-variant-numeric: tabular-nums;
+                color: var(--secondary-text-color);
+                background: var(--plot-ground);
             }
             .bars {
                 position: relative;
-                flex: 1 1 auto;
-                min-height: 96px;
+                flex: 1 1 0;
+                min-width: 0;
+                box-sizing: border-box;
                 display: flex;
                 align-items: stretch;
-                border-bottom: 1px solid var(--divider-color);
+                overflow: hidden;
+                padding: 0 4px;
+                border: 1px solid var(--plot-border);
+                border-radius: var(--plot-radius);
+                background: var(--plot-ground);
             }
             .day {
                 flex: 1;
@@ -815,16 +887,22 @@ export class StateTimeCard extends LitElement {
             .day > div:last-child {
                 border-radius: 2px 2px 0 0;
             }
-            .day:hover {
-                background: color-mix(in srgb, var(--secondary-text-color) 8%, transparent);
-            }
+            /* Around the shown day's column from under the legend, open at the chart's floor. */
             .day.shown {
-                outline: 1px dashed color-mix(in srgb, var(--primary-color) 60%, transparent);
-                outline-offset: 1px;
+                position: relative;
+            }
+            .day.shown::after {
+                content: "";
+                position: absolute;
+                inset: var(--clear, 0%) 0 0;
+                border: 1px dashed color-mix(in srgb, var(--primary-color) 60%, transparent);
+                border-bottom: none;
+                border-radius: 2px 2px 0 0;
+                pointer-events: none;
             }
             .day:focus-visible {
                 outline: 2px solid var(--primary-color);
-                outline-offset: 1px;
+                outline-offset: -2px;
             }
             .gone {
                 position: absolute;
@@ -842,18 +920,8 @@ export class StateTimeCard extends LitElement {
                 position: absolute;
                 left: 0;
                 right: 0;
-                border-top: 1px dashed color-mix(in srgb, var(--secondary-text-color) 25%, transparent);
+                border-top: 1px solid var(--plot-grid);
                 pointer-events: none;
-            }
-            .grid span {
-                position: absolute;
-                left: 100%;
-                width: 30px;
-                top: -6px;
-                text-align: right;
-                white-space: nowrap;
-                font-size: 9px;
-                line-height: 10px;
             }
             .labels {
                 display: flex;
@@ -869,6 +937,13 @@ export class StateTimeCard extends LitElement {
                 overflow: visible;
                 display: flex;
                 justify-content: center;
+            }
+            /* The dates at the ends stay inside the chart's width. */
+            .labels .first {
+                justify-content: flex-start;
+            }
+            .labels .last {
+                justify-content: flex-end;
             }
             .foot {
                 display: flex;
@@ -889,6 +964,19 @@ export class StateTimeCard extends LitElement {
             }
             .legend {
                 font-size: 11px;
+            }
+            /* Over the chart, whose bars end under it. */
+            .legend.inside {
+                position: absolute;
+                top: 3px;
+                right: 3px;
+                max-width: calc(100% - 6px);
+                box-sizing: border-box;
+                gap: 0 10px;
+                padding: 0 6px;
+                border-radius: 3px;
+                pointer-events: none;
+                background: color-mix(in srgb, var(--ha-card-background, var(--card-background-color)) 80%, transparent);
             }
             .legend i {
                 display: inline-block;

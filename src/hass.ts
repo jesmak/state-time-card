@@ -8,7 +8,7 @@ export interface HassEntity {
 }
 
 /** One part of an entity's name, as `formatEntityName` puts them together. */
-export interface NamePart {
+interface NamePart {
     type: "entity" | "device" | "area" | "floor";
 }
 
@@ -23,6 +23,12 @@ export interface HomeAssistant {
     formatEntityName?(state: HassEntity, parts: NamePart[]): string;
     /** A state as Home Assistant shows it, translated. */
     formatEntityState?(state: HassEntity, value?: string): string;
+}
+
+/** A tap, hold or double tap action, which Home Assistant's own handler reads. */
+export interface ActionConfig {
+    action: string;
+    [key: string]: unknown;
 }
 
 export interface LovelaceCardConfig {

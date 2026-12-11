@@ -3558,6 +3558,29 @@
                 "entity": "media_player.living_room_tv",
                 "states": ["playing", "paused"]
             }
+        },
+        {
+            "name": "line",
+            "width": 500,
+            "card": {
+                "type": "custom:state-time-card",
+                "entity": "sensor.desk_position",
+                "title": "Desk",
+                "states": [
+                    {
+                        "state": "standing",
+                        "name": "Standing",
+                        "counter": "sensor.desk_standing_today"
+                    },
+                    {
+                        "state": "sitting",
+                        "name": "Sitting",
+                        "counter": "sensor.desk_sitting_today"
+                    }
+                ],
+                "layout": "line",
+                "icon": "mdi:desk"
+            }
         }
     ]
 }

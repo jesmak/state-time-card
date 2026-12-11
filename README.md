@@ -6,10 +6,10 @@ a bar per day.
 [![GitHub Release][releases-shield]][releases] [![GitHub Release Date][release-date-shield]][releases] [![Downloads][downloads-shield]][releases] [![Marketplace][marketplace-shield]][marketplace] [![License][license-shield]](LICENSE)
 
 <p>
-<img src="https://raw.githubusercontent.com/jesmak/state-time-card/main/docs/images/desk-light.png#gh-light-mode-only" width="400" alt="A desk's standing and sitting time today, 53 percent standing, today's timeline from midnight, and two weeks of stacked daily bars with each state's average">
-<img src="https://raw.githubusercontent.com/jesmak/state-time-card/main/docs/images/desk-dark.png#gh-dark-mode-only" width="400" alt="A desk's standing and sitting time today, 53 percent standing, today's timeline from midnight, and two weeks of stacked daily bars with each state's average">
-<img src="https://raw.githubusercontent.com/jesmak/state-time-card/main/docs/images/screen-time-light.png#gh-light-mode-only" width="400" alt="A TV's playing and paused time today and over two weeks, the oldest days empty where the history runs out">
-<img src="https://raw.githubusercontent.com/jesmak/state-time-card/main/docs/images/screen-time-dark.png#gh-dark-mode-only" width="400" alt="A TV's playing and paused time today and over two weeks, the oldest days empty where the history runs out">
+<img src="https://raw.githubusercontent.com/jesmak/state-time-card/main/docs/images/desk-light.png#gh-light-mode-only" width="400" alt="A desk's standing and sitting time today as two tiles, each filled as high as its share and with its daily average, today's timeline from midnight, and two weeks of stacked daily bars">
+<img src="https://raw.githubusercontent.com/jesmak/state-time-card/main/docs/images/desk-dark.png#gh-dark-mode-only" width="400" alt="A desk's standing and sitting time today as two tiles, each filled as high as its share and with its daily average, today's timeline from midnight, and two weeks of stacked daily bars">
+<img src="https://raw.githubusercontent.com/jesmak/state-time-card/main/docs/images/screen-time-light.png#gh-light-mode-only" width="400" alt="A TV's playing and paused time today as two tiles, 90 percent playing, and two weeks of daily bars, the oldest days empty where the history runs out">
+<img src="https://raw.githubusercontent.com/jesmak/state-time-card/main/docs/images/screen-time-dark.png#gh-dark-mode-only" width="400" alt="A TV's playing and paused time today as two tiles, 90 percent playing, and two weeks of daily bars, the oldest days empty where the history runs out">
 </p>
 
 ## What is it?
@@ -42,15 +42,34 @@ than the history keeps them, give a state a [counter](#counters).
 
 ## Options
 
-Everything can be set in the card's visual editor.
+Every option can be set in the card's visual editor, except `rows` and `height`, which are set in YAML.
 
-| Name       | Type   | Description                                                                                                    | Default           |
-| ---------- | ------ | -------------------------------------------------------------------------------------------------------------- | ----------------- |
-| `entity`   | string | The entity whose states are counted                                                                            | required          |
-| `states`   | list   | The states to count, each a state as Home Assistant stores it, such as `on` or `playing`, or an object (below) | required          |
-| `title`    | string | The card's title                                                                                               | the entity's name |
-| `days`     | number | The range the bars open at, 14, 30, 60 or 90 days. The chips on the card switch between them                   | `14`              |
-| `row_step` | string | In a sections view with automatic row height, whether the card's height is rounded up to `full` or `half` rows | `full`            |
+| Name                | Type    | Description                                                                                                    | Default                               |
+| ------------------- | ------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| `layout`            | string  | `full` or `line`, see [Layouts](#layouts)                                                                      | `full`                                |
+| `entity`            | string  | The entity whose states are counted                                                                            | required                              |
+| `states`            | list    | The states to count, each a state as Home Assistant stores it, such as `on` or `playing`, or an object (below) | required                              |
+| `title`             | string  | The card's title. A space hides it                                                                             | the entity's name                     |
+| `icon`              | string  | The icon beside the title, and the line's icon                                                                 | none, in the line `mdi:timer-outline` |
+| `hide`              | list    | The parts of the full layout left out, any of `figures`, `timeline` and `chart`                                | none                                  |
+| `figures`           | string  | The day's figures as `tiles` or a `list`                                                                       | `tiles`                               |
+| `show_share`        | boolean | Shows each state's share of the time counted that day                                                          | true                                  |
+| `show_average`      | boolean | Shows each state's daily average over the range                                                                | true                                  |
+| `day_arrows`        | boolean | Arrows beside the date that step through the days, while the day's figures are shown                           | false                                 |
+| `days`              | number  | The range the bars open at, 14, 30, 60 or 90 days. The pills on the card switch between them                   | `14`                                  |
+| `tap_action`        | object  | What tapping the title, a figure or the line does, as for Home Assistant's own cards                           | `action: more-info`                   |
+| `hold_action`       | object  | What holding them does                                                                                         | none                                  |
+| `double_tap_action` | object  | What a double tap does                                                                                         | none                                  |
+
+A tap on the title or the line acts on the entity. A tap on a state's figure acts on its counter, or on the entity when
+the state has none. A tap on a bar shows its day instead.
+
+### Options set in YAML only
+
+| Name     | Type   | Description                                                                                                   | Default                           |
+| -------- | ------ | ------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| `rows`   | number | The card's height in rows of a sections view, where there is no layout tab, such as a masonry view or a stack | by the parts, see [Sizes](#sizes) |
+| `height` | number | The card's height in pixels, for a dashboard fitted by the pixel such as a kiosk. Not in the line layout      |                                   |
 
 A state written as an object takes these:
 
@@ -63,21 +82,34 @@ A state written as an object takes these:
 
 ## What it shows
 
-- **Today's time in each state**, or the day whose bar was clicked (below), as large figures, and with more than one
-  state, the first state's share of the time counted.
-- **Today's timeline** from midnight to now, or the clicked day's, each counted state in its colour. A state not counted, and time with no
-  data, is hatched. Hovering over a stretch shows its state and times.
-- **A bar per day** over the range chosen with the chips, the states stacked, with a line every four hours and the
-  states' legend in the chart's corner. Hovering over a bar shows the day's time in each state. A day before the
-  history starts has no bar.
-- **Each state's average** per day, today left out as it isn't over yet, and what the timeline's hatching stands for.
+- **The day's figures:** today's time in each state, or the chosen day's (below), the largest first. As tiles, each
+  is filled from the bottom as high as its share of the day, with the time, the daily average and the share. As a
+  list, a row a state. The tiles come in lines of three, with twos for the rest, so seven states are 3+2+2.
+- **The day's timeline** from midnight to now, or the chosen day's, each counted state in its colour. Time in a state not
+  counted, or with no data, is hatched. Hovering over a stretch shows its state and times.
+- **A bar per day** over the range chosen with the pills, the states stacked, with a line every four hours and the
+  states' legend in the chart's corner while it fits. Hovering over a bar shows the day's time in each state. A day
+  before the history starts has no bar.
 
-Clicking a bar shows its day at the top instead of today, its time in each state and its timeline from midnight to
-midnight, and outlines the bar. Clicking it again, or today's bar, goes back to today, and so does changing the range or
-the day changing at midnight. A day the recorder has dropped from its history still shows its time from a counter, but its
-timeline has nothing to draw, and a day it kept part of draws that part.
+The average is over the range's days, today left out as it isn't over yet. Clicking a bar shows its day in the figures
+and the timeline instead of today, its date in the primary colour, and marks the bar. Clicking it again, or today's
+bar, goes back to today, and so does changing the range or the day changing at midnight. With `day_arrows`, the arrows
+beside the date step a day at a time, as far back as the range. A day the recorder has dropped from its history still
+shows its time from a counter, but its timeline has nothing to draw, and a day it kept part of draws that part.
 
 Days are Home Assistant's own, in its time zone, whatever time zone the browser is in.
+
+### Layouts
+
+- **`full`** shows the header, the day's figures, the day's timeline and the chart. Each of the three parts can be
+  left out with `hide`.
+- **`line`** is one row: the first state's time today with its name, the title and that state's share under it, and
+  today's timeline at the right.
+
+<p>
+<img src="https://raw.githubusercontent.com/jesmak/state-time-card/main/docs/images/line-light.png#gh-light-mode-only" width="510" alt="The desk as one row, 4 h 05 min standing today, 53 percent of the desk's time, with today's timeline at the right">
+<img src="https://raw.githubusercontent.com/jesmak/state-time-card/main/docs/images/line-dark.png#gh-dark-mode-only" width="510" alt="The desk as one row, 4 h 05 min standing today, 53 percent of the desk's time, with today's timeline at the right">
+</p>
 
 ## Counters
 
@@ -99,16 +131,32 @@ that day.
 
 ## Sizes
 
-The card is 12 columns wide by default and fits down to 6. In a sections view with automatic row height it takes the
-whole rows it needs, or half rows with `row_step: half`, and spreads the room left over between its parts. Given more
-rows in the layout tab, its bars grow into the room. At 90 days the bars get thin in a narrow card, but every day keeps
-its own.
+The card takes a whole section, as under that its tiles have no room for the longest time a day can have. Under 400
+pixels its padding narrows. The tiles' figures get smaller where three of them share a narrow card, but a time is never
+cut short.
+
+Its height is in whole rows of a sections view, from the layout tab, or from `rows` where there is none. Without either
+the card takes the rows its parts and its number of states need, the same at every width, and the layout tab allows no
+fewer than its least. A `height` in pixels holds the card to that height instead, wherever the layout tab doesn't set
+its rows, but never lower than its content needs. In a sections view it then takes the whole rows that height rounds up
+to.
+
+| States | Tiles and chart | List and chart | Tiles, no chart | List, no chart |
+| ------ | --------------- | -------------- | --------------- | -------------- |
+| 1      | 6, at least 5   | 5              | 4               | 3              |
+| 2 or 3 | 6               | 6, at least 5  | 4               | 3 or 4         |
+| 4 to 6 | 8, at least 7   | 6 or 7         | 5               | 4 or 5         |
+| 7 to 9 | 9               | 7 or 8         | 7               | 5 or 6         |
+
+The line layout is one row. Given more rows than it needs, the chart grows into the room. A card without the chart
+spreads the room between its parts. At 90 days the bars get thin in a narrow card, but every day keeps its own.
 
 ## Colours
 
 Each state takes a colour from the theme in turn, first the theme's primary colour, then a muted slate, then its info,
-warning, success and error colours. The slate can be changed for every card with the theme variable
-`state-time-card-second-color`. A state's own `color` wins over both.
+warning, success and error colours. From the seventh state on the same colours come again, striped. The slate can be
+changed for every card with the theme variable `state-time-card-second-color`. A state's own `color` wins over all of
+them and is never striped.
 
 ## Examples
 
@@ -164,6 +212,14 @@ states:
     counter: sensor.desk_sitting_today
 ```
 
+## Upgrading from 1.x
+
+A card with `row_step` shows an error that names it until it is removed. The card always ends on whole rows, so it has
+nothing in its place.
+
+The share moved into the figures, one for each state, and the line under the timeline that named its hatching is gone,
+as a hover over the hatching names it. Nothing else needs changing, as a card from 1.x shows every part by default.
+
 ## Data
 
 Everything comes from your own Home Assistant's recorder, the entity's state history and the counters' long-term
@@ -196,8 +252,10 @@ file the Marketplace installs and is committed to the repository.
 | `src/editor.ts`           | The visual editor                                                         |
 | `src/data.ts`             | Days, the timeline and the daily totals from the history and the counters |
 | `src/types.ts`            | The configuration and the states' colours                                 |
-| `src/height.ts`           | The height a card is held to                                              |
-| `src/rows.ts`             | Filling whole or half rows in a sections view                             |
+| `src/size.ts`             | The card's rows from its parts and its number of states                   |
+| `src/actions.ts`          | Tap, hold and double tap                                                  |
+| `src/look.ts`             | The look shared with the author's other cards                             |
+| `src/editor-parts.ts`     | The editor's parts shared with the author's other cards                   |
 | `src/localize/languages/` | The card's texts, one JSON file per language                              |
 | `docs/screenshots.json`   | The made-up data the README's screenshots are taken from                  |
 | `tests/`                  | Tests, run with vitest                                                    |

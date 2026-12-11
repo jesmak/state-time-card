@@ -249,7 +249,8 @@ describe("toHours", () => {
 });
 
 it("days are Home Assistant's, not the browser's", () => {
-    const time = at("2026-11-24T23:30:00");
+    // 01:00 in Helsinki is still the previous day in UTC, whatever zone the machine running the tests is in.
+    const time = at("2026-11-24T01:00:00");
     expect(dayFormatter(ZONE)(time)).toBe("2026-11-24");
-    expect(dayFormatter("UTC")(time + 2 * HOUR)).toBe("2026-11-24");
+    expect(dayFormatter("UTC")(time)).toBe("2026-11-23");
 });

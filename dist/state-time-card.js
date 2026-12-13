@@ -2455,7 +2455,7 @@ var StateTimeCard = class extends i4 {
     return b2`<div class="look-pills" role="group" aria-label=${this.text("card.range")}>
             ${RANGES.map(
       (range) => b2`<button
-                        class="look-pill ${range === this.range ? "look-on" : ""}"
+                        class="look-pill ${range === this.range ? "on" : ""}"
                         aria-pressed=${range === this.range}
                         @click=${() => this.range = range}
                     >

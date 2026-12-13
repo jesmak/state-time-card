@@ -681,7 +681,7 @@ export class StateTimeCard extends LitElement {
             ${RANGES.map(
                 (range) =>
                     html`<button
-                        class="look-pill ${range === this.range ? "look-on" : ""}"
+                        class="look-pill ${range === this.range ? "on" : ""}"
                         aria-pressed=${range === this.range}
                         @click=${() => (this.range = range)}
                     >

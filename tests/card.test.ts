@@ -50,6 +50,29 @@ describe("clicking a bar", () => {
     });
 });
 
+describe("the range's pills", () => {
+    it("mark the chosen range with the class the shared style colours", async () => {
+        const card = document.createElement("state-time-card") as StateTimeCard;
+        card.setConfig({ type: "custom:state-time-card", entity: "switch.tv", states: ["on"] });
+        card.hass = {
+            states: { "switch.tv": { entity_id: "switch.tv", state: "off", last_changed: "", attributes: {} } },
+            config: { time_zone: "UTC" },
+            language: "en",
+        };
+        document.body.appendChild(card);
+        await card.updateComplete;
+        const pills = [...(card.shadowRoot as ShadowRoot).querySelectorAll<HTMLButtonElement>(".look-pill")];
+        const marked = () => pills.map((pill) => pill.matches(".look-pill.on"));
+        expect(marked().filter(Boolean)).toHaveLength(1);
+        for (const [index, pill] of pills.entries()) {
+            pill.click();
+            await card.updateComplete;
+            expect(marked()).toEqual(pills.map((_, other) => other === index));
+        }
+        card.remove();
+    });
+});
+
 describe("asking the recorder", () => {
     /** A recorder whose answers wait until the test gives them, and the calls it was given. */
     function recorder() {

@@ -666,14 +666,17 @@ var MINUTE = 6e4;
 var HOUR = 60 * MINUTE;
 var DAY = 24 * HOUR;
 var formatters = /* @__PURE__ */ new Map();
-function formatter(timeZone, options) {
-  const key = `${timeZone ?? ""}|${JSON.stringify(options)}`;
+function formatterOf(language, timeZone, options) {
+  const key = `${language}|${timeZone ?? ""}|${JSON.stringify(options)}`;
   let format = formatters.get(key);
   if (!format) {
-    format = new Intl.DateTimeFormat("en-CA", { timeZone, hourCycle: "h23", ...options });
+    format = new Intl.DateTimeFormat(language, { ...options, timeZone });
     formatters.set(key, format);
   }
   return format;
+}
+function formatter(timeZone, options) {
+  return formatterOf("en-CA", timeZone, { hourCycle: "h23", ...options });
 }
 function part(parts, type) {
   return parts.find((entry) => entry.type === type)?.value ?? "";
@@ -729,11 +732,18 @@ function changesOf(answer, id) {
 }
 function segmentsOf(changes, from, to, counted) {
   const segments = [];
-  changes.forEach((change, index) => {
+  let first = 0;
+  for (let after = changes.length; after - first > 1; ) {
+    const middle = first + after >> 1;
+    if (changes[middle].time <= from) first = middle;
+    else after = middle;
+  }
+  for (let index = first; index < changes.length && changes[index].time < to; index++) {
+    const change = changes[index];
     const start = Math.max(change.time, from);
     const end = Math.min(changes[index + 1]?.time ?? to, to);
     if (end <= start) {
-      return;
+      continue;
     }
     const state = counted.includes(change.state) ? change.state : null;
     const last = segments[segments.length - 1];
@@ -742,7 +752,7 @@ function segmentsOf(changes, from, to, counted) {
     } else {
       segments.push({ start, end, state });
     }
-  });
+  }
   return segments;
 }
 function hoursFromHistory(changes, state, days, now, timeZone) {
@@ -838,10 +848,10 @@ async function fetchCounters(hass, ids, from, now) {
 }
 
 // src/editor-parts.ts
-function helperOf(text, name) {
+function helperOf(text, name, title = "") {
   const key = `editor.${name}_helper`;
   const helper = text(key);
-  return helper === key ? void 0 : helper;
+  return helper === key ? void 0 : helper.replace("{title}", () => title);
 }
 function dropdown(name, values, text) {
   return {
@@ -1098,12 +1108,14 @@ var en_default = {
   common: {
     name: "State time card",
     description: "How much of each day an entity spent in each state, the day's timeline and a bar chart.",
-    no_entity: "Choose an entity.",
-    no_states: "Choose at least one state to count.",
-    invalid_days: "The range must be 14, 30, 60 or 90 days.",
-    invalid_configuration: "Invalid configuration. Check the layout, the parts hidden, the figures, rows and height.",
+    no_entity: "Select an entity in the card's settings",
+    no_states: "Add the states to count in the card's settings",
+    invalid_days: "The range must be 14, 30, 60 or 90 days",
+    invalid_configuration: "Invalid configuration. Check the states, the icon, the layout, the parts hidden, the figures, rows and height.",
     removed_options: "The option {options} is no longer used. The card's height comes from a sections view's rows, or from rows elsewhere.",
-    unknown_entity: "Entity not found"
+    unknown_entity: "Entity not found",
+    fetch_failed: "The history is not available right now",
+    no_data: "No data from this time"
   },
   card: {
     hours: "h",
@@ -1167,12 +1179,14 @@ var fi_default = {
   common: {
     name: "Tilojen aikakortti",
     description: "Kuinka suuren osan kustakin p\xE4iv\xE4st\xE4 entiteetti vietti kussakin tilassa, p\xE4iv\xE4n aikajana ja pylv\xE4skaavio.",
-    no_entity: "Valitse entiteetti.",
-    no_states: "Valitse v\xE4hint\xE4\xE4n yksi laskettava tila.",
-    invalid_days: "Jakson pit\xE4\xE4 olla 14, 30, 60 tai 90 p\xE4iv\xE4\xE4.",
-    invalid_configuration: "Virheelliset asetukset. Tarkista asettelu, piilotetut osat, luvut, rivit ja korkeus.",
+    no_entity: "Valitse entiteetti kortin asetuksista",
+    no_states: "Lis\xE4\xE4 laskettavat tilat kortin asetuksista",
+    invalid_days: "Jakson pit\xE4\xE4 olla 14, 30, 60 tai 90 p\xE4iv\xE4\xE4",
+    invalid_configuration: "Virheelliset asetukset. Tarkista tilat, kuvake, asettelu, piilotetut osat, luvut, rivit ja korkeus.",
     removed_options: "Asetusta {options} ei en\xE4\xE4 k\xE4ytet\xE4. Kortin korkeuden antavat osiot-n\xE4kym\xE4n rivit tai muualla rows.",
-    unknown_entity: "Entiteetti\xE4 ei l\xF6ydy"
+    unknown_entity: "Entiteetti\xE4 ei l\xF6ydy",
+    fetch_failed: "Historia ei ole juuri nyt saatavilla",
+    no_data: "Ei tietoja t\xE4lt\xE4 ajalta"
   },
   card: {
     hours: "h",
@@ -1269,6 +1283,10 @@ function browserLanguage() {
 var LAYOUTS = ["full", "line"];
 var PARTS = ["figures", "timeline", "chart"];
 var FIGURES_STYLES = ["tiles", "list"];
+var DEFAULT_ICON = "mdi:timer-outline";
+function iconOf({ icon }) {
+  return (icon ?? DEFAULT_ICON).trim();
+}
 var RANGES = [14, 30, 60, 90];
 var DEFAULT_RANGE = 14;
 var COLORS = [
@@ -1344,6 +1362,7 @@ function restSchema(layout, shown, text) {
 }
 var DEFAULTS = {
   layout: "full",
+  icon: DEFAULT_ICON,
   figures: "tiles",
   show_share: true,
   show_average: true,
@@ -1355,6 +1374,7 @@ function formData(config) {
 function configFromForm(data, states) {
   const { shown, ...rest } = data;
   const config = { ...rest, states };
+  config.icon ?? (config.icon = "");
   if (Array.isArray(shown)) {
     const hide = hiddenOf(PARTS, PARTS, shown, config.hide);
     if (hide.length) config.hide = hide;
@@ -1364,7 +1384,6 @@ function configFromForm(data, states) {
   const days = Number(config.days);
   if (!days || days === DEFAULT_RANGE) delete config.days;
   else config.days = days;
-  if (!config.icon) delete config.icon;
   if (!config.title) delete config.title;
   return config;
 }
@@ -1727,9 +1746,11 @@ var lookLine = /* @__PURE__ */ (() => i`
     }
 
     /* A line inside a card of 56 px, rather than the card itself, has what the card's border leaves, or it runs past the
-       card's inside and its content sits below the middle. */
+       card's inside and its content sits below the middle. A panel view and some themes set the border's width to a 0
+       without a unit, which makes the sum invalid, so the least height fills the card where a line has no disc. */
     .look-line.look-line-inset {
         height: calc(56px - 2 * var(--ha-card-border-width, 1px));
+        min-height: min(56px, 100%);
     }
 
     .look-line-main {
@@ -1884,6 +1905,208 @@ var lookTip = /* @__PURE__ */ (() => i`
         display: none;
     }
 `)();
+var PROBLEM_ICONS = {
+  /** Nothing has been chosen in the card's settings yet. */
+  setup: "mdi:cog-outline",
+  /** What is chosen doesn't exist, or the card can't draw it. */
+  missing: "mdi:help-circle-outline",
+  /** It exists, but has no data right now. */
+  unavailable: "mdi:cloud-off-outline"
+};
+var IDS_GAP_PX = 6;
+var IDS_EDGE_PX = 8;
+var lookMessage = /* @__PURE__ */ (() => i`
+    .look-message {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        font-size: 13px;
+        line-height: 18px;
+        color: var(--secondary-text-color);
+        --mdc-icon-size: 20px;
+    }
+
+    .look-message > ha-icon {
+        flex: none;
+        display: flex;
+    }
+
+    .look-message-text {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .look-header + .look-message:not(.look-middle) {
+        margin-top: 8px;
+    }
+
+    .look-message.look-middle {
+        flex: 1 1 auto;
+        box-sizing: border-box;
+        justify-content: center;
+        text-align: center;
+    }
+
+    .look-message.look-middle:not(.look-beside) {
+        flex-direction: column;
+        gap: 6px;
+        --mdc-icon-size: 24px;
+    }
+
+    .look-plot > .look-message.look-middle {
+        position: absolute;
+        inset: 0;
+        padding: 0 12px;
+    }
+
+    /* Beside its icon the text has one line, and the button after it stays whole. */
+    .look-message.look-beside .look-message-text {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+    }
+
+    .look-message.look-beside .look-message-words {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    /* A 24 px target that leaves the line 18 px high. */
+    .look-ids-button {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-sizing: border-box;
+        width: 24px;
+        height: 24px;
+        margin: -3px 0;
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        vertical-align: middle;
+        line-height: 0;
+        background: none;
+        color: inherit;
+        cursor: pointer;
+        --mdc-icon-size: 16px;
+    }
+
+    .look-ids-button ha-icon {
+        display: flex;
+    }
+
+    .look-ids-button.look-pinned {
+        background: color-mix(in srgb, var(--secondary-text-color) 16%, transparent);
+    }
+
+    .look-ids-button:focus-visible {
+        outline: 2px solid var(--primary-color);
+    }
+
+    @media (hover: hover) {
+        .look-ids-button:hover {
+            background: color-mix(in srgb, var(--secondary-text-color) 16%, transparent);
+        }
+    }
+
+    /* The tooltip's box, in the top layer, where no card clips it. */
+    .look-ids {
+        position: fixed;
+        inset: auto;
+        margin: 0;
+        box-sizing: border-box;
+        max-width: calc(100vw - 16px);
+        padding: 6px 8px;
+        border-radius: 8px;
+        border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.25));
+        background: var(--card-background-color, #fff);
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+        color: var(--primary-text-color);
+        font-size: 11px;
+        line-height: 15px;
+        text-align: start;
+        overflow-wrap: anywhere;
+        user-select: text;
+    }
+`)();
+var shownIds;
+function hideIds() {
+  shownIds?.togglePopover(false);
+}
+function showIds(button) {
+  const popup = button.nextElementSibling;
+  popup.togglePopover(true);
+  const at = button.getBoundingClientRect();
+  const { offsetWidth: width, offsetHeight: height } = popup;
+  const left = Math.min(at.left + at.width / 2 - width / 2, window.innerWidth - width - IDS_EDGE_PX);
+  const above = at.top - IDS_GAP_PX - height;
+  popup.style.left = `${Math.max(left, IDS_EDGE_PX)}px`;
+  popup.style.top = `${above >= IDS_EDGE_PX ? above : at.bottom + IDS_GAP_PX}px`;
+  shownIds = popup;
+  window.addEventListener("scroll", hideIds, true);
+}
+function enterIds(event) {
+  const button = event.currentTarget;
+  button.popoverTargetElement = button.nextElementSibling;
+  if (event.pointerType === "mouse" && !button.classList.contains("look-pinned")) showIds(button);
+}
+function leaveIds(event) {
+  const button = event.currentTarget;
+  if (event.pointerType === "mouse" && !button.classList.contains("look-pinned")) {
+    button.nextElementSibling.togglePopover(false);
+  }
+}
+function pinIds(event) {
+  event.preventDefault();
+  event.stopPropagation();
+  const button = event.currentTarget;
+  if (button.classList.toggle("look-pinned")) showIds(button);
+  else button.nextElementSibling.togglePopover(false);
+}
+function closingIds(event) {
+  if (event.newState !== "closed") return;
+  const popup = event.currentTarget;
+  popup.previousElementSibling?.classList.remove("look-pinned");
+  if (shownIds === popup) {
+    shownIds = void 0;
+    window.removeEventListener("scroll", hideIds, true);
+  }
+}
+function idsInfo(ids) {
+  return b2`<button
+            class="look-ids-button"
+            type="button"
+            aria-label=${ids.join(", ")}
+            @pointerenter=${enterIds}
+            @pointerleave=${leaveIds}
+            @click=${pinIds}
+        >
+            <ha-icon icon="mdi:information-outline"></ha-icon>
+        </button>
+        <div class="look-ids" popover="auto" @beforetoggle=${closingIds} @click=${(event) => event.stopPropagation()}>
+            ${ids.map((id) => b2`<div>${id}</div>`)}
+        </div>`;
+}
+function message(classes, icon, text, ids) {
+  return b2`<div class="look-message ${classes}">
+        <ha-icon icon=${icon}></ha-icon>
+        <div class="look-message-text">
+            <span class="look-message-words" title=${classes.includes("look-beside") ? text : A}>${text}</span>
+            ${ids.length ? idsInfo(ids) : A}
+        </div>
+    </div>`;
+}
+function problem(kind, text, { ids = [], beside = false } = {}) {
+  return message(beside ? "look-middle look-beside" : "look-middle", PROBLEM_ICONS[kind], text, ids);
+}
+function nothingToShow(icon, text, { middle = false, beside = false } = {}) {
+  return message(`${middle ? "look-middle" : ""} ${middle && beside ? "look-beside" : ""}`.trim(), icon, text, []);
+}
 
 // src/size.ts
 var ROW = 56;
@@ -1965,6 +2188,7 @@ var LINE_TIMELINE_PX = { narrow: 80, wide: 130 };
 var LEGEND_SHARE = 0.4;
 var PLATE_GAP = 3;
 var SCALE_ROOM = 44;
+var MESSAGE_PX = 60;
 var TIME_FONT = { most: 24, least: 12 };
 var AVERAGE_FONT = { most: 12, least: 9 };
 var TILE_SIDES = 20;
@@ -2002,7 +2226,9 @@ var StateTimeCard = class extends i4 {
     this.range = DEFAULT_RANGE;
     this.counterRows = {};
     this.now = Date.now();
+    this.failed = false;
     this.narrow = false;
+    this.lowPlot = false;
     this.headroom = 0;
     this.legendFits = true;
     this.timeFont = TIME_FONT.most;
@@ -2026,11 +2252,9 @@ var StateTimeCard = class extends i4 {
     const text = (key) => translate(this.language(), key);
     const removed = REMOVED_OPTIONS.filter((option) => config && option in config);
     if (removed.length) throw new Error(text("common.removed_options").replace("{options}", removed.join(", ")));
-    if (!config?.entity) throw new Error(text("common.no_entity"));
-    if (!Array.isArray(config.states) || statesOf(config).length === 0) throw new Error(text("common.no_states"));
-    if (config.days != null && !RANGES.includes(config.days)) throw new Error(text("common.invalid_days"));
+    if (config?.days != null && !RANGES.includes(config.days)) throw new Error(text("common.invalid_days"));
     const number = (value) => value === void 0 || typeof value === "number" && value > 0;
-    if (config.layout !== void 0 && !LAYOUTS.includes(config.layout) || config.figures !== void 0 && !FIGURES_STYLES.includes(config.figures) || config.hide !== void 0 && (!Array.isArray(config.hide) || config.hide.some((part2) => !PARTS.includes(part2))) || !number(config.rows) || !number(config.height)) {
+    if (!config || config.entity != null && typeof config.entity !== "string" || config.states != null && !Array.isArray(config.states) || config.icon != null && typeof config.icon !== "string" || config.layout !== void 0 && !LAYOUTS.includes(config.layout) || config.figures !== void 0 && !FIGURES_STYLES.includes(config.figures) || config.hide !== void 0 && (!Array.isArray(config.hide) || config.hide.some((part2) => !PARTS.includes(part2))) || !number(config.rows) || !number(config.height)) {
       throw new Error(text("common.invalid_configuration"));
     }
     const changed = this.config?.entity !== config.entity || JSON.stringify(this.config?.states) !== JSON.stringify(config.states);
@@ -2041,6 +2265,7 @@ var StateTimeCard = class extends i4 {
       this.counterRows = {};
       this.asked = void 0;
       this.dayChanges = void 0;
+      this.failed = false;
     }
   }
   get layoutName() {
@@ -2069,11 +2294,11 @@ var StateTimeCard = class extends i4 {
     return (this.heightPx - 1) / 50;
   }
   getGridOptions() {
-    if (this.layoutName === "line") return { columns: 12, min_columns: 12, rows: 1, min_rows: 1, max_rows: 1 };
-    if (!this.config) return { columns: 12, min_columns: 12 };
+    if (this.layoutName === "line") return { columns: 12, min_columns: 12, max_columns: 12, rows: 1, min_rows: 1, max_rows: 1 };
+    if (!this.config) return { columns: 12, min_columns: 12, max_columns: 12 };
     const { least } = rowRange(this.layoutName, this.config);
     const rows = this.pixels === void 0 ? rowsOf(this.layoutName, this.config, this.givenRows) : rowsFor(this.pixels);
-    return { columns: 12, min_columns: 12, rows, min_rows: least };
+    return { columns: 12, min_columns: 12, max_columns: 12, rows, min_rows: least };
   }
   connectedCallback() {
     super.connectedCallback();
@@ -2117,6 +2342,7 @@ var StateTimeCard = class extends i4 {
         this.now = Date.now();
       }
     }
+    if (["hass", "config", "range", "changes", "counterRows", "now"].some((key) => changed.has(key))) this.counted = void 0;
   }
   updated(changed) {
     if (changed.has("hass") || changed.has("config") || changed.has("range")) this.load();
@@ -2150,6 +2376,8 @@ var StateTimeCard = class extends i4 {
     }
     const legend = card.querySelector(".look-legend");
     const plot = card.querySelector(".look-plot");
+    const lowPlot = !!plot && plot.clientHeight < MESSAGE_PX;
+    if (lowPlot !== this.lowPlot) this.lowPlot = lowPlot;
     if (legend && plot && plot.clientHeight) {
       const fits = legend.scrollWidth <= plot.clientWidth - SCALE_ROOM;
       if (fits !== this.legendFits) this.legendFits = fits;
@@ -2207,6 +2435,7 @@ var StateTimeCard = class extends i4 {
     const timeZone = hass.config?.time_zone;
     const range = this.range;
     const states = statesOf(config);
+    if (!states.length) return;
     const counters = states.map((entry) => entry.counter).filter((id) => Boolean(id));
     const now = Date.now();
     const days = lastDays(range, now, timeZone);
@@ -2230,8 +2459,10 @@ var StateTimeCard = class extends i4 {
         this.counterRows = counterRows;
         this.now = Date.now();
         this.asked = wanted;
+        this.failed = false;
       }
     } catch (error) {
+      if (this.config === config) this.failed = true;
       console.error("state-time-card: the recorder didn't answer", error);
     } finally {
       this.fetching = false;
@@ -2244,13 +2475,17 @@ var StateTimeCard = class extends i4 {
     if (!hass || !config) return A;
     const entity = hass.states[config.entity];
     const narrow = this.narrow ? "narrow" : "";
-    if (!entity) {
-      return b2`<ha-card class="full ${narrow}"
-                ><div class="empty">${this.text("common.unknown_entity")}: ${config.entity}</div></ha-card
+    const trouble = this.trouble(entity);
+    if (trouble) {
+      if (this.layoutName === "line")
+        return b2`<ha-card class="line" style="height: ${heightOf(1)}px"
+                    ><div class="look-line look-line-inset">${trouble}</div></ha-card
+                >`;
+      return b2`<ha-card class="full ${narrow}" style="height: ${this.heightPx}px"
+                >${this.troubleHeader(entity)} ${trouble}</ha-card
             >`;
     }
-    const days = lastDays(this.range, this.now, hass.config?.time_zone);
-    const series = this.series(entity, days);
+    const { days, series } = this.counted ?? (this.counted = this.count(entity));
     if (this.layoutName === "line") return this.renderLine(entity, series, days);
     const chosen = this.selected ? days.findIndex((day) => day.day === this.selected?.day.day) : -1;
     const shown = chosen === -1 ? days.length - 1 : chosen;
@@ -2271,6 +2506,39 @@ var StateTimeCard = class extends i4 {
                 ${this.renderTip()}
             </ha-card>
         `;
+  }
+  /** What keeps the card from showing anything, or nothing when all is well. */
+  trouble(entity) {
+    const config = this.config;
+    const beside = this.layoutName === "line";
+    if (!config.entity) return problem("setup", this.text("common.no_entity"), { beside });
+    if (!entity) return problem("missing", this.text("common.unknown_entity"), { ids: [config.entity], beside });
+    if (!statesOf(config).length) return problem("setup", this.text("common.no_states"), { beside });
+    return void 0;
+  }
+  /** The icon and the title over a problem, each only if there is one. A missing entity has no name to show. */
+  troubleHeader(entity) {
+    const title = titleOf(this.config, entity ? this.entityName(entity) : "");
+    if (!title && !iconOf(this.config)) return A;
+    return b2`<div class="look-header">${this.disc()} <span class="look-title">${title}</span></div>`;
+  }
+  /** The icon in its disc, in the line in the first state's colour, or nothing. */
+  disc(color) {
+    const icon = iconOf(this.config);
+    if (!icon) return A;
+    return b2`<div class="look-disc" style=${color ? `--look-state: ${color}` : A}><ha-icon icon=${icon}></ha-icon></div>`;
+  }
+  count(entity) {
+    const days = lastDays(this.range, this.now, this.hass?.config?.time_zone);
+    return { days, series: this.series(entity, days) };
+  }
+  /** The counters that don't exist. Their states' days come from the history alone, as far as it reaches. */
+  missing(entries) {
+    return entries.flatMap(({ counter }) => counter && !this.hass?.states[counter] ? [counter] : []);
+  }
+  missingInfo(entries) {
+    const missing = this.missing(entries);
+    return missing.length ? idsInfo(missing) : A;
   }
   /** Each counted state's hours per day: from its counter where it has one, and from the history for the days it has not. */
   series(entity, days) {
@@ -2301,7 +2569,7 @@ var StateTimeCard = class extends i4 {
       this.selected = next === days.length - 1 ? void 0 : { day: days[next], on: days.at(-1).day };
     };
     return b2`<div class="look-header">
-            ${config.icon ? b2`<div class="look-disc"><ha-icon icon=${config.icon}></ha-icon></div>` : A}
+            ${this.disc()}
             ${title ? this.tappable(config.entity, b2`<span class="look-title">${title}</span>`, "title") : b2`<span class="look-title"></span>`}
             ${arrows ? b2`<div class="stepper">
                           <button
@@ -2346,10 +2614,10 @@ var StateTimeCard = class extends i4 {
         const entry = series[at];
         const mean = average(entry);
         return this.tappable(
-          entry.counter ?? config.entity,
+          this.missing([entry]).length ? void 0 : entry.counter ?? config.entity,
           b2`<span class="name"
                                 ><i class="swatch" style="background: ${fillOf(entry)}"></i
-                                ><span title=${entry.name}>${entry.name}</span></span
+                                ><span title=${entry.name}>${entry.name}</span>${this.missingInfo([entry])}</span
                             >
                             <span class="time">${day[at] === null ? "\u2013" : this.duration(day[at] ?? 0)}</span>
                             ${withShare ? b2`<span class="share">${share(day[at] ?? null)}</span>` : A}
@@ -2371,14 +2639,14 @@ var StateTimeCard = class extends i4 {
         const entry = series[at];
         const mean = average(entry);
         return this.tappable(
-          entry.counter ?? config.entity,
+          this.missing([entry]).length ? void 0 : entry.counter ?? config.entity,
           b2`<span
                                         class="fill"
                                         style="height: ${fill(day[at] ?? null).toFixed(2)}%; background: ${fillOf(entry, 22)}"
                                     ></span>
                                     <span class="tile-name"
                                         ><i class="swatch" style="background: ${fillOf(entry)}"></i
-                                        ><span title=${entry.name}>${entry.name}</span></span
+                                        ><span title=${entry.name}>${entry.name}</span>${this.missingInfo([entry])}</span
                                     >
                                     <span class="tile-time">${day[at] === null ? "\u2013" : this.largeDuration(day[at] ?? 0)}</span>
                                     ${withAverage ? b2`<span class="tile-average"
@@ -2482,12 +2750,13 @@ var StateTimeCard = class extends i4 {
         numbers.push(b2`<span class="look-plate scale" style="bottom: ${at}%">${hours} ${this.text("card.hours")}</span>`);
     }
     const dayText = (day) => this.dateText(day.time, { weekday: "short", day: "numeric", month: "numeric" });
+    const drawn = series.some((entry) => entry.hours.some((value) => value !== null));
     return b2`
             <div class="chart">
-                <div class="look-plot">
-                    <div class="bars" style="gap: ${gap}px">
-                        ${grid}
-                        ${days.map((day, index) => {
+                ${drawn ? b2`<div class="look-plot">
+                              <div class="bars" style="gap: ${gap}px">
+                                  ${grid}
+                                  ${days.map((day, index) => {
       const known = series.some((entry) => entry.hours[index] !== null);
       const lines = known ? series.map((entry) => ({
         fill: fillOf(entry),
@@ -2496,28 +2765,28 @@ var StateTimeCard = class extends i4 {
       })) : [{ name: this.text("card.no_data"), value: "" }];
       const label = [dayText(day), ...lines.map((line) => `${line.name} ${line.value}`)].join(", ");
       return b2`<button
-                                class="day ${index === shown ? "shown" : ""}"
-                                aria-label=${label}
-                                aria-pressed=${index === shown}
-                                @click=${() => this.choose(day, today)}
-                                @pointermove=${(event) => this.showTip(event, { heading: dayText(day), lines })}
-                                @pointerleave=${this.hideTip}
-                            >
-                                <span class="stack" style="height: ${100 * totals[index] / top}%">
-                                    ${series.map(
+                                          class="day ${index === shown ? "shown" : ""}"
+                                          aria-label=${label}
+                                          aria-pressed=${index === shown}
+                                          @click=${() => this.choose(day, today)}
+                                          @pointermove=${(event) => this.showTip(event, { heading: dayText(day), lines })}
+                                          @pointerleave=${this.hideTip}
+                                      >
+                                          <span class="stack" style="height: ${100 * totals[index] / top}%">
+                                              ${series.map(
         (entry) => entry.hours[index] ? b2`<span
-                                                  style="height: ${100 * entry.hours[index] / (totals[index] || 1)}%; background: ${fillOf(entry)}; --state: ${entry.color}"
-                                              ></span>` : A
+                                                            style="height: ${100 * entry.hours[index] / (totals[index] || 1)}%; background: ${fillOf(entry)}; --state: ${entry.color}"
+                                                        ></span>` : A
       )}
-                                </span>
-                            </button>`;
+                                          </span>
+                                      </button>`;
     })}
-                    </div>
-                    ${numbers}
-                    ${series.length > 1 ? b2`<span class="look-plate look-legend ${this.legendFits ? "" : "hidden"}">
-                                  ${series.map((entry) => b2`<span class="key"><i class="swatch" style="background: ${fillOf(entry)}"></i>${entry.name}</span>`)}
-                              </span>` : A}
-                </div>
+                              </div>
+                              ${numbers}
+                              ${series.length > 1 ? b2`<span class="look-plate look-legend ${this.legendFits ? "" : "hidden"}">
+                                            ${series.map((entry) => b2`<span class="key"><i class="swatch" style="background: ${fillOf(entry)}"></i>${entry.name}</span>`)}
+                                        </span>` : A}
+                          </div>` : b2`<div class="look-plot">${this.emptyPlot()}</div>`}
                 <div class="dates" style="gap: ${gap}px">
                     ${days.map(
       (day, index) => b2`<span class=${index === days.length - 1 ? "last" : index === 0 ? "first" : ""}
@@ -2527,6 +2796,13 @@ var StateTimeCard = class extends i4 {
                 </div>
             </div>
         `;
+  }
+  /** What a chart without a single day says: that the recorder didn't answer, or that it has nothing. Before its answer, nothing. */
+  emptyPlot() {
+    const beside = this.lowPlot;
+    if (this.failed) return problem("unavailable", this.text("common.fetch_failed"), { beside });
+    if (!this.changes) return A;
+    return nothingToShow("mdi:chart-bar", this.text("common.no_data"), { middle: true, beside });
   }
   choose(day, today) {
     const next = nextSelection(this.selected?.day.day, day.day, today);
@@ -2541,13 +2817,12 @@ var StateTimeCard = class extends i4 {
     const share = series.length > 1 && counted > 0 ? ` \xB7 ${Math.round(100 * (today[0] ?? 0) / counted)} %` : "";
     const title = titleOf(config, this.entityName(entity));
     const width = this.narrow ? LINE_TIMELINE_PX.narrow : LINE_TIMELINE_PX.wide;
-    const content = b2`<div class="look-disc" style="--look-state: ${first.color}">
-                <ha-icon icon=${config.icon ?? "mdi:timer-outline"}></ha-icon>
-            </div>
+    const content = b2`${this.disc(first.color)}
             <div class="line-text">
                 <span class="look-line-main">${today[0] === null ? "\u2013" : this.duration(today[0] ?? 0)} <small>${first.name}</small></span>
                 <span class="line-sub">${title}${share}</span>
             </div>
+            ${this.missingInfo(series)}
             <div class="line-timeline" style="width: ${width}px">${this.renderTimeline(series, days.at(-1), true, true)}</div>`;
     return b2`<ha-card class="line ${this.narrow ? "narrow" : ""}" style="height: ${heightOf(1)}px">
             ${this.tappable(config.entity, content, "look-line look-line-inset")} ${this.renderTip()}
@@ -2555,19 +2830,25 @@ var StateTimeCard = class extends i4 {
   }
   /** A part that stands for an entity, which takes tap, hold and double tap, or the part alone with no tap. */
   tappable(entity, content, part2, style = "") {
-    if (!isTappable(this.config)) return b2`<div class=${part2} style=${style}>${content}</div>`;
+    if (!entity || !isTappable(this.config)) return b2`<div class=${part2} style=${style}>${content}</div>`;
     const gestures = this.gesturesFor(entity);
     return b2`<div
             class="${part2} tap"
             style=${style}
             role="button"
             tabindex="0"
-            @pointerdown=${(event) => gestures.pointerDown(event)}
+            @pointerdown=${(event) => {
+      if (!event.target.closest(".look-ids-button, .look-ids")) gestures.pointerDown(event);
+    }}
             @pointerup=${() => gestures.pointerUp()}
             @pointercancel=${() => gestures.pointerUp()}
             @pointerleave=${() => gestures.pointerUp()}
             @click=${() => gestures.click()}
-            @keydown=${(event) => (event.key === "Enter" || event.key === " ") && (event.preventDefault(), gestures.click())}
+            @keydown=${(event) => {
+      if (event.target !== event.currentTarget || event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      gestures.click();
+    }}
         >
             ${content}
         </div>`;
@@ -2632,7 +2913,7 @@ var StateTimeCard = class extends i4 {
     return whole ? b2`${whole}<small>${h3}</small>${String(minutes).padStart(2, "0")}<small>${min}</small>` : b2`${minutes}<small>${min}</small>`;
   }
   dateText(time, options) {
-    return new Intl.DateTimeFormat(this.language(), { ...options, timeZone: this.hass?.config?.time_zone }).format(new Date(time));
+    return formatterOf(this.language(), this.hass?.config?.time_zone, options).format(new Date(time));
   }
   clock(time) {
     return this.dateText(time, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -2656,6 +2937,7 @@ StateTimeCard.styles = [
   lookPills,
   lookPlot,
   lookTip,
+  lookMessage,
   lookLine,
   i`
             :host {
@@ -2682,10 +2964,6 @@ StateTimeCard.styles = [
                 padding: 0;
                 gap: 0;
                 overflow: visible;
-            }
-            .empty {
-                font-size: 13px;
-                color: var(--secondary-text-color);
             }
             .swatch {
                 flex: none;
@@ -2815,6 +3093,10 @@ StateTimeCard.styles = [
                 min-width: 0;
                 overflow: hidden;
                 text-overflow: ellipsis;
+            }
+            /* The info button keeps the name's line as high as without it. */
+            .tile-name .look-ids-button {
+                margin: -4px 0;
             }
             .tile-time {
                 height: ${TILE.time}px;
@@ -3167,7 +3449,13 @@ __decorateClass([
 ], StateTimeCard.prototype, "dayChanges", 2);
 __decorateClass([
   r5()
+], StateTimeCard.prototype, "failed", 2);
+__decorateClass([
+  r5()
 ], StateTimeCard.prototype, "narrow", 2);
+__decorateClass([
+  r5()
+], StateTimeCard.prototype, "lowPlot", 2);
 __decorateClass([
   r5()
 ], StateTimeCard.prototype, "headroom", 2);

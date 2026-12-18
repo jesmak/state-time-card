@@ -2,12 +2,14 @@
     "common": {
         "name": "State time card",
         "description": "How much of each day an entity spent in each state, the day's timeline and a bar chart.",
-        "no_entity": "Choose an entity.",
-        "no_states": "Choose at least one state to count.",
-        "invalid_days": "The range must be 14, 30, 60 or 90 days.",
-        "invalid_configuration": "Invalid configuration. Check the layout, the parts hidden, the figures, rows and height.",
+        "no_entity": "Select an entity in the card's settings",
+        "no_states": "Add the states to count in the card's settings",
+        "invalid_days": "The range must be 14, 30, 60 or 90 days",
+        "invalid_configuration": "Invalid configuration. Check the states, the icon, the layout, the parts hidden, the figures, rows and height.",
         "removed_options": "The option {options} is no longer used. The card's height comes from a sections view's rows, or from rows elsewhere.",
-        "unknown_entity": "Entity not found"
+        "unknown_entity": "Entity not found",
+        "fetch_failed": "The history is not available right now",
+        "no_data": "No data from this time"
     },
     "card": {
         "hours": "h",

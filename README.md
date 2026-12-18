@@ -44,22 +44,22 @@ than the history keeps them, give a state a [counter](#counters).
 
 Every option can be set in the card's visual editor, except `rows` and `height`, which are set in YAML.
 
-| Name                | Type    | Description                                                                                                    | Default                               |
-| ------------------- | ------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| `layout`            | string  | `full` or `line`, see [Layouts](#layouts)                                                                      | `full`                                |
-| `entity`            | string  | The entity whose states are counted                                                                            | required                              |
-| `states`            | list    | The states to count, each a state as Home Assistant stores it, such as `on` or `playing`, or an object (below) | required                              |
-| `title`             | string  | The card's title. A space hides it                                                                             | the entity's name                     |
-| `icon`              | string  | The icon beside the title, and the line's icon                                                                 | none, in the line `mdi:timer-outline` |
-| `hide`              | list    | The parts of the full layout left out, any of `figures`, `timeline` and `chart`                                | none                                  |
-| `figures`           | string  | The day's figures as `tiles` or a `list`                                                                       | `tiles`                               |
-| `show_share`        | boolean | Shows each state's share of the time counted that day                                                          | true                                  |
-| `show_average`      | boolean | Shows each state's daily average over the range                                                                | true                                  |
-| `day_arrows`        | boolean | Arrows beside the date that step through the days, while the day's figures are shown                           | false                                 |
-| `days`              | number  | The range the bars open at, 14, 30, 60 or 90 days. The pills on the card switch between them                   | `14`                                  |
-| `tap_action`        | object  | What tapping the title, a figure or the line does, as for Home Assistant's own cards                           | `action: more-info`                   |
-| `hold_action`       | object  | What holding them does                                                                                         | none                                  |
-| `double_tap_action` | object  | What a double tap does                                                                                         | none                                  |
+| Name                | Type    | Description                                                                                                    | Default             |
+| ------------------- | ------- | -------------------------------------------------------------------------------------------------------------- | ------------------- |
+| `layout`            | string  | `full` or `line`, see [Layouts](#layouts)                                                                      | `full`              |
+| `entity`            | string  | The entity whose states are counted                                                                            | required            |
+| `states`            | list    | The states to count, each a state as Home Assistant stores it, such as `on` or `playing`, or an object (below) | required            |
+| `title`             | string  | The card's title. A space hides it                                                                             | the entity's name   |
+| `icon`              | string  | The icon beside the title, and the line's icon. `""` is no icon                                                | `mdi:timer-outline` |
+| `hide`              | list    | The parts of the full layout left out, any of `figures`, `timeline` and `chart`                                | none                |
+| `figures`           | string  | The day's figures as `tiles` or a `list`                                                                       | `tiles`             |
+| `show_share`        | boolean | Shows each state's share of the time counted that day                                                          | true                |
+| `show_average`      | boolean | Shows each state's daily average over the range                                                                | true                |
+| `day_arrows`        | boolean | Arrows beside the date that step through the days, while the day's figures are shown                           | false               |
+| `days`              | number  | The range the bars open at, 14, 30, 60 or 90 days. The pills on the card switch between them                   | `14`                |
+| `tap_action`        | object  | What tapping the title, a figure or the line does, as for Home Assistant's own cards                           | `action: more-info` |
+| `hold_action`       | object  | What holding them does                                                                                         | none                |
+| `double_tap_action` | object  | What a double tap does                                                                                         | none                |
 
 A tap on the title or the line acts on the entity. A tap on a state's figure acts on its counter, or on the entity when
 the state has none. A tap on a bar shows its day instead.
@@ -125,6 +125,9 @@ for good, are made only for sensors with numbers, so a state's time needs a sens
 
 Make one for each state that should keep its days. The counter counts from the day it is made. Until it has every day
 of the range, the card fills the days it doesn't have from the entity's history, as far as that reaches.
+
+A state whose counter Home Assistant doesn't have is marked with an info button that shows the counter's ID, and its days
+come from the history alone.
 
 A counter must start at midnight, as above, since the card reads each day's total as the counter's highest value
 that day.
@@ -218,7 +221,12 @@ A card with `row_step` shows an error that names it until it is removed. The car
 nothing in its place.
 
 The share moved into the figures, one for each state, and the line under the timeline that named its hatching is gone,
-as a hover over the hatching names it. Nothing else needs changing, as a card from 1.x shows every part by default.
+as a hover over the hatching names it.
+
+The card now has an icon of its own before the title. Set `icon: ""` to leave it out.
+
+The card is at most 12 columns wide, one section. Nothing else needs changing, as a card from 1.x shows every part by
+default.
 
 ## Data
 

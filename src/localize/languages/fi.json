@@ -2,12 +2,14 @@
     "common": {
         "name": "Tilojen aikakortti",
         "description": "Kuinka suuren osan kustakin päivästä entiteetti vietti kussakin tilassa, päivän aikajana ja pylväskaavio.",
-        "no_entity": "Valitse entiteetti.",
-        "no_states": "Valitse vähintään yksi laskettava tila.",
-        "invalid_days": "Jakson pitää olla 14, 30, 60 tai 90 päivää.",
-        "invalid_configuration": "Virheelliset asetukset. Tarkista asettelu, piilotetut osat, luvut, rivit ja korkeus.",
+        "no_entity": "Valitse entiteetti kortin asetuksista",
+        "no_states": "Lisää laskettavat tilat kortin asetuksista",
+        "invalid_days": "Jakson pitää olla 14, 30, 60 tai 90 päivää",
+        "invalid_configuration": "Virheelliset asetukset. Tarkista tilat, kuvake, asettelu, piilotetut osat, luvut, rivit ja korkeus.",
         "removed_options": "Asetusta {options} ei enää käytetä. Kortin korkeuden antavat osiot-näkymän rivit tai muualla rows.",
-        "unknown_entity": "Entiteettiä ei löydy"
+        "unknown_entity": "Entiteettiä ei löydy",
+        "fetch_failed": "Historia ei ole juuri nyt saatavilla",
+        "no_data": "Ei tietoja tältä ajalta"
     },
     "card": {
         "hours": "h",

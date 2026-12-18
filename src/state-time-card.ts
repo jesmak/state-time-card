@@ -22,6 +22,7 @@ import {
     fetchChanges,
     fetchCounters,
     filled,
+    formatterOf,
     historyStart,
     hoursFromCounter,
     hoursFromHistory,
@@ -36,9 +37,9 @@ import type { Asked, Change, Day, StatisticRow } from "./data";
 import "./editor";
 import type { HassEntity, HomeAssistant } from "./hass";
 import { browserLanguage, translate } from "./localize/localize";
-import { lookHeader, lookLine, lookPills, lookPlot, lookTip } from "./look";
+import { idsInfo, lookHeader, lookLine, lookMessage, lookPills, lookPlot, lookTip, nothingToShow, problem } from "./look";
 import { PART_GAP, TILE, contentHeight, heightOf, leastHeight, partHeights, rowRange, rowsFor, rowsOf, spareOf, tileLines } from "./size";
-import { DEFAULT_RANGE, FIGURES_STYLES, LAYOUTS, PARTS, RANGES, fillOf, partsOf, statesOf } from "./types";
+import { DEFAULT_RANGE, FIGURES_STYLES, LAYOUTS, PARTS, RANGES, fillOf, iconOf, partsOf, statesOf } from "./types";
 import type { CountedState, Layout, StateConfig, StateTimeCardConfig } from "./types";
 
 interface CardRegistration {
@@ -65,6 +66,8 @@ const LINE_TIMELINE_PX = { narrow: 80, wide: 130 };
 const LEGEND_SHARE = 0.4;
 const PLATE_GAP = 3;
 const SCALE_ROOM = 44;
+/** A plot lower than this has its message beside the icon, not under it. */
+const MESSAGE_PX = 60;
 /** A tile's time at its largest and smallest, its average likewise, and its side padding together. */
 const TIME_FONT = { most: 24, least: 12 };
 const AVERAGE_FONT = { most: 12, least: 9 };
@@ -146,7 +149,10 @@ export class StateTimeCard extends LitElement {
     @state() private selected?: { day: Day; on: string };
     /** The history of a chosen day the stored changes don't reach, as a state with a counter has its history read only for today. */
     @state() private dayChanges?: { day: string; changes: Change[] };
+    /** Whether the recorder's last answer was an error. */
+    @state() private failed = false;
     @state() private narrow = false;
+    @state() private lowPlot = false;
     /** The share of the plot's height its legend takes, and whether the legend fits on one line at all. */
     @state() private headroom = 0;
     @state() private legendFits = true;
@@ -155,6 +161,8 @@ export class StateTimeCard extends LitElement {
     @state() private averageFont = AVERAGE_FONT.most;
     @state() private tip?: Tip;
 
+    /** The range's days with each state's hours, kept until what they come from changes, as a pointer's every move draws the card again. */
+    private counted?: { days: Day[]; series: Series[] };
     /** What the last answers were asked for, to know when to ask again. */
     private asked?: Asked;
     private fetching = false;
@@ -178,11 +186,13 @@ export class StateTimeCard extends LitElement {
         const text = (key: string) => translate(this.language(), key);
         const removed = REMOVED_OPTIONS.filter((option) => config && option in config);
         if (removed.length) throw new Error(text("common.removed_options").replace("{options}", removed.join(", ")));
-        if (!config?.entity) throw new Error(text("common.no_entity"));
-        if (!Array.isArray(config.states) || statesOf(config).length === 0) throw new Error(text("common.no_states"));
-        if (config.days != null && !RANGES.includes(config.days)) throw new Error(text("common.invalid_days"));
+        if (config?.days != null && !RANGES.includes(config.days)) throw new Error(text("common.invalid_days"));
         const number = (value: unknown) => value === undefined || (typeof value === "number" && value > 0);
         if (
+            !config ||
+            (config.entity != null && typeof config.entity !== "string") ||
+            (config.states != null && !Array.isArray(config.states)) ||
+            (config.icon != null && typeof config.icon !== "string") ||
             (config.layout !== undefined && !LAYOUTS.includes(config.layout)) ||
             (config.figures !== undefined && !FIGURES_STYLES.includes(config.figures)) ||
             (config.hide !== undefined && (!Array.isArray(config.hide) || config.hide.some((part) => !PARTS.includes(part)))) ||
@@ -199,6 +209,7 @@ export class StateTimeCard extends LitElement {
             this.counterRows = {};
             this.asked = undefined;
             this.dayChanges = undefined;
+            this.failed = false;
         }
     }
 
@@ -233,13 +244,13 @@ export class StateTimeCard extends LitElement {
     }
 
     public getGridOptions(): Record<string, unknown> {
-        // The full width of a section: under 320 px three tiles can't hold the longest time, and the line's text has no room beside its timeline.
-        if (this.layoutName === "line") return { columns: 12, min_columns: 12, rows: 1, min_rows: 1, max_rows: 1 };
-        if (!this.config) return { columns: 12, min_columns: 12 };
+        // One section's full width, no more and no less: under 320 px three tiles can't hold the longest time, and the line's text has no room beside its timeline.
+        if (this.layoutName === "line") return { columns: 12, min_columns: 12, max_columns: 12, rows: 1, min_rows: 1, max_rows: 1 };
+        if (!this.config) return { columns: 12, min_columns: 12, max_columns: 12 };
         const { least } = rowRange(this.layoutName, this.config);
         // The rows the card is drawn at, so a `rows` in YAML holds in a sections view whose layout tab sets none.
         const rows = this.pixels === undefined ? rowsOf(this.layoutName, this.config, this.givenRows) : rowsFor(this.pixels);
-        return { columns: 12, min_columns: 12, rows, min_rows: least };
+        return { columns: 12, min_columns: 12, max_columns: 12, rows, min_rows: least };
     }
 
     public connectedCallback(): void {
@@ -294,6 +305,7 @@ export class StateTimeCard extends LitElement {
                 this.now = Date.now();
             }
         }
+        if (["hass", "config", "range", "changes", "counterRows", "now"].some((key) => changed.has(key))) this.counted = undefined;
     }
 
     protected updated(changed: PropertyValues): void {
@@ -330,6 +342,8 @@ export class StateTimeCard extends LitElement {
         }
         const legend = card.querySelector<HTMLElement>(".look-legend");
         const plot = card.querySelector<HTMLElement>(".look-plot");
+        const lowPlot = !!plot && plot.clientHeight < MESSAGE_PX;
+        if (lowPlot !== this.lowPlot) this.lowPlot = lowPlot;
         if (legend && plot && plot.clientHeight) {
             const fits = legend.scrollWidth <= plot.clientWidth - SCALE_ROOM;
             if (fits !== this.legendFits) this.legendFits = fits;
@@ -403,6 +417,7 @@ export class StateTimeCard extends LitElement {
         const timeZone = hass.config?.time_zone;
         const range = this.range;
         const states = statesOf(config);
+        if (!states.length) return;
         const counters = states.map((entry) => entry.counter).filter((id): id is string => Boolean(id));
         const now = Date.now();
         const days = lastDays(range, now, timeZone);
@@ -429,8 +444,10 @@ export class StateTimeCard extends LitElement {
                 this.counterRows = counterRows;
                 this.now = Date.now();
                 this.asked = wanted;
+                this.failed = false;
             }
         } catch (error) {
+            if (this.config === config) this.failed = true;
             console.error("state-time-card: the recorder didn't answer", error);
         } finally {
             this.fetching = false;
@@ -445,14 +462,18 @@ export class StateTimeCard extends LitElement {
         if (!hass || !config) return nothing;
         const entity = hass.states[config.entity];
         const narrow = this.narrow ? "narrow" : "";
-        if (!entity) {
-            return html`<ha-card class="full ${narrow}"
-                ><div class="empty">${this.text("common.unknown_entity")}: ${config.entity}</div></ha-card
+        const trouble = this.trouble(entity);
+        if (trouble) {
+            if (this.layoutName === "line")
+                return html`<ha-card class="line" style="height: ${heightOf(1)}px"
+                    ><div class="look-line look-line-inset">${trouble}</div></ha-card
+                >`;
+            return html`<ha-card class="full ${narrow}" style="height: ${this.heightPx}px"
+                >${this.troubleHeader(entity)} ${trouble}</ha-card
             >`;
         }
-        const days = lastDays(this.range, this.now, hass.config?.time_zone);
-        const series = this.series(entity, days);
-        if (this.layoutName === "line") return this.renderLine(entity, series, days);
+        const { days, series } = (this.counted ??= this.count(entity!));
+        if (this.layoutName === "line") return this.renderLine(entity!, series, days);
         // The day shown: the one chosen from a bar or the arrows, otherwise today.
         const chosen = this.selected ? days.findIndex((day) => day.day === this.selected?.day.day) : -1;
         const shown = chosen === -1 ? days.length - 1 : chosen;
@@ -467,13 +488,52 @@ export class StateTimeCard extends LitElement {
         }
         return html`
             <ha-card class="full ${narrow}" style="height: ${this.heightPx}px; ${spread}">
-                ${this.renderHeader(entity, days, shown)}
+                ${this.renderHeader(entity!, days, shown)}
                 ${parts.includes("figures") ? this.renderFigures(series, shown, days.length) : nothing}
                 ${parts.includes("timeline") ? this.renderTimeline(series, days[shown]!, shown === days.length - 1) : nothing}
                 ${parts.includes("chart") ? html`${this.renderPills()} ${this.renderChart(series, days, shown)}` : nothing}
                 ${this.renderTip()}
             </ha-card>
         `;
+    }
+
+    /** What keeps the card from showing anything, or nothing when all is well. */
+    private trouble(entity: HassEntity | undefined): TemplateResult | undefined {
+        const config = this.config!;
+        const beside = this.layoutName === "line";
+        if (!config.entity) return problem("setup", this.text("common.no_entity"), { beside });
+        if (!entity) return problem("missing", this.text("common.unknown_entity"), { ids: [config.entity], beside });
+        if (!statesOf(config).length) return problem("setup", this.text("common.no_states"), { beside });
+        return undefined;
+    }
+
+    /** The icon and the title over a problem, each only if there is one. A missing entity has no name to show. */
+    private troubleHeader(entity: HassEntity | undefined): TemplateResult | typeof nothing {
+        const title = titleOf(this.config!, entity ? this.entityName(entity) : "");
+        if (!title && !iconOf(this.config!)) return nothing;
+        return html`<div class="look-header">${this.disc()} <span class="look-title">${title}</span></div>`;
+    }
+
+    /** The icon in its disc, in the line in the first state's colour, or nothing. */
+    private disc(color?: string): TemplateResult | typeof nothing {
+        const icon = iconOf(this.config!);
+        if (!icon) return nothing;
+        return html`<div class="look-disc" style=${color ? `--look-state: ${color}` : nothing}><ha-icon icon=${icon}></ha-icon></div>`;
+    }
+
+    private count(entity: HassEntity): { days: Day[]; series: Series[] } {
+        const days = lastDays(this.range, this.now, this.hass?.config?.time_zone);
+        return { days, series: this.series(entity, days) };
+    }
+
+    /** The counters that don't exist. Their states' days come from the history alone, as far as it reaches. */
+    private missing(entries: CountedState[]): string[] {
+        return entries.flatMap(({ counter }) => (counter && !this.hass?.states[counter] ? [counter] : []));
+    }
+
+    private missingInfo(entries: CountedState[]): TemplateResult | typeof nothing {
+        const missing = this.missing(entries);
+        return missing.length ? idsInfo(missing) : nothing;
     }
 
     /** Each counted state's hours per day: from its counter where it has one, and from the history for the days it has not. */
@@ -508,7 +568,7 @@ export class StateTimeCard extends LitElement {
             this.selected = next === days.length - 1 ? undefined : { day: days[next]!, on: days.at(-1)!.day };
         };
         return html`<div class="look-header">
-            ${config.icon ? html`<div class="look-disc"><ha-icon icon=${config.icon}></ha-icon></div>` : nothing}
+            ${this.disc()}
             ${title ? this.tappable(config.entity, html`<span class="look-title">${title}</span>`, "title") : html`<span class="look-title"></span>`}
             ${
                 arrows
@@ -559,10 +619,10 @@ export class StateTimeCard extends LitElement {
                     const entry = series[at]!;
                     const mean = average(entry);
                     return this.tappable(
-                        entry.counter ?? config.entity,
+                        this.missing([entry]).length ? undefined : (entry.counter ?? config.entity),
                         html`<span class="name"
                                 ><i class="swatch" style="background: ${fillOf(entry)}"></i
-                                ><span title=${entry.name}>${entry.name}</span></span
+                                ><span title=${entry.name}>${entry.name}</span>${this.missingInfo([entry])}</span
                             >
                             <span class="time">${day[at] === null ? "–" : this.duration(day[at] ?? 0)}</span>
                             ${withShare ? html`<span class="share">${share(day[at] ?? null)}</span>` : nothing}
@@ -586,14 +646,14 @@ export class StateTimeCard extends LitElement {
                             const entry = series[at]!;
                             const mean = average(entry);
                             return this.tappable(
-                                entry.counter ?? config.entity,
+                                this.missing([entry]).length ? undefined : (entry.counter ?? config.entity),
                                 html`<span
                                         class="fill"
                                         style="height: ${fill(day[at] ?? null).toFixed(2)}%; background: ${fillOf(entry, 22)}"
                                     ></span>
                                     <span class="tile-name"
                                         ><i class="swatch" style="background: ${fillOf(entry)}"></i
-                                        ><span title=${entry.name}>${entry.name}</span></span
+                                        ><span title=${entry.name}>${entry.name}</span>${this.missingInfo([entry])}</span
                                     >
                                     <span class="tile-time">${day[at] === null ? "–" : this.largeDuration(day[at] ?? 0)}</span>
                                     ${
@@ -711,50 +771,55 @@ export class StateTimeCard extends LitElement {
                 numbers.push(html`<span class="look-plate scale" style="bottom: ${at}%">${hours} ${this.text("card.hours")}</span>`);
         }
         const dayText = (day: Day) => this.dateText(day.time, { weekday: "short", day: "numeric", month: "numeric" });
+        const drawn = series.some((entry) => entry.hours.some((value) => value !== null));
         return html`
             <div class="chart">
-                <div class="look-plot">
-                    <div class="bars" style="gap: ${gap}px">
-                        ${grid}
-                        ${days.map((day, index) => {
-                            const known = series.some((entry) => entry.hours[index] !== null);
-                            const lines = known
-                                ? series.map((entry) => ({
-                                      fill: fillOf(entry),
-                                      name: entry.name,
-                                      value: entry.hours[index] === null ? "–" : this.duration(entry.hours[index] ?? 0),
-                                  }))
-                                : [{ name: this.text("card.no_data"), value: "" }];
-                            const label = [dayText(day), ...lines.map((line) => `${line.name} ${line.value}`)].join(", ");
-                            return html`<button
-                                class="day ${index === shown ? "shown" : ""}"
-                                aria-label=${label}
-                                aria-pressed=${index === shown}
-                                @click=${() => this.choose(day, today)}
-                                @pointermove=${(event: PointerEvent) => this.showTip(event, { heading: dayText(day), lines })}
-                                @pointerleave=${this.hideTip}
-                            >
-                                <span class="stack" style="height: ${(100 * totals[index]!) / top}%">
-                                    ${series.map((entry) =>
-                                        entry.hours[index]
-                                            ? html`<span
-                                                  style="height: ${(100 * entry.hours[index]!) / (totals[index] || 1)}%; background: ${fillOf(entry)}; --state: ${entry.color}"
-                                              ></span>`
-                                            : nothing,
-                                    )}
-                                </span>
-                            </button>`;
-                        })}
-                    </div>
-                    ${numbers}
-                    ${
-                        series.length > 1
-                            ? html`<span class="look-plate look-legend ${this.legendFits ? "" : "hidden"}">
-                                  ${series.map((entry) => html`<span class="key"><i class="swatch" style="background: ${fillOf(entry)}"></i>${entry.name}</span>`)}
-                              </span>`
-                            : nothing
-                    }
-                </div>
+                ${
+                    drawn
+                        ? html`<div class="look-plot">
+                              <div class="bars" style="gap: ${gap}px">
+                                  ${grid}
+                                  ${days.map((day, index) => {
+                                      const known = series.some((entry) => entry.hours[index] !== null);
+                                      const lines = known
+                                          ? series.map((entry) => ({
+                                                fill: fillOf(entry),
+                                                name: entry.name,
+                                                value: entry.hours[index] === null ? "–" : this.duration(entry.hours[index] ?? 0),
+                                            }))
+                                          : [{ name: this.text("card.no_data"), value: "" }];
+                                      const label = [dayText(day), ...lines.map((line) => `${line.name} ${line.value}`)].join(", ");
+                                      return html`<button
+                                          class="day ${index === shown ? "shown" : ""}"
+                                          aria-label=${label}
+                                          aria-pressed=${index === shown}
+                                          @click=${() => this.choose(day, today)}
+                                          @pointermove=${(event: PointerEvent) => this.showTip(event, { heading: dayText(day), lines })}
+                                          @pointerleave=${this.hideTip}
+                                      >
+                                          <span class="stack" style="height: ${(100 * totals[index]!) / top}%">
+                                              ${series.map((entry) =>
+                                                  entry.hours[index]
+                                                      ? html`<span
+                                                            style="height: ${(100 * entry.hours[index]!) / (totals[index] || 1)}%; background: ${fillOf(entry)}; --state: ${entry.color}"
+                                                        ></span>`
+                                                      : nothing,
+                                              )}
+                                          </span>
+                                      </button>`;
+                                  })}
+                              </div>
+                              ${numbers}
+                              ${
+                                  series.length > 1
+                                      ? html`<span class="look-plate look-legend ${this.legendFits ? "" : "hidden"}">
+                                            ${series.map((entry) => html`<span class="key"><i class="swatch" style="background: ${fillOf(entry)}"></i>${entry.name}</span>`)}
+                                        </span>`
+                                      : nothing
+                              }
+                          </div>`
+                        : html`<div class="look-plot">${this.emptyPlot()}</div>`
+                }
                 <div class="dates" style="gap: ${gap}px">
                     ${days.map(
                         (day, index) =>
@@ -765,6 +830,14 @@ export class StateTimeCard extends LitElement {
                 </div>
             </div>
         `;
+    }
+
+    /** What a chart without a single day says: that the recorder didn't answer, or that it has nothing. Before its answer, nothing. */
+    private emptyPlot(): TemplateResult | typeof nothing {
+        const beside = this.lowPlot;
+        if (this.failed) return problem("unavailable", this.text("common.fetch_failed"), { beside });
+        if (!this.changes) return nothing;
+        return nothingToShow("mdi:chart-bar", this.text("common.no_data"), { middle: true, beside });
     }
 
     private choose(day: Day, today: string): void {
@@ -781,13 +854,12 @@ export class StateTimeCard extends LitElement {
         const share = series.length > 1 && counted > 0 ? ` · ${Math.round((100 * (today[0] ?? 0)) / counted)} %` : "";
         const title = titleOf(config, this.entityName(entity));
         const width = this.narrow ? LINE_TIMELINE_PX.narrow : LINE_TIMELINE_PX.wide;
-        const content = html`<div class="look-disc" style="--look-state: ${first.color}">
-                <ha-icon icon=${config.icon ?? "mdi:timer-outline"}></ha-icon>
-            </div>
+        const content = html`${this.disc(first.color)}
             <div class="line-text">
                 <span class="look-line-main">${today[0] === null ? "–" : this.duration(today[0] ?? 0)} <small>${first.name}</small></span>
                 <span class="line-sub">${title}${share}</span>
             </div>
+            ${this.missingInfo(series)}
             <div class="line-timeline" style="width: ${width}px">${this.renderTimeline(series, days.at(-1)!, true, true)}</div>`;
         return html`<ha-card class="line ${this.narrow ? "narrow" : ""}" style="height: ${heightOf(1)}px">
             ${this.tappable(config.entity, content, "look-line look-line-inset")} ${this.renderTip()}
@@ -795,20 +867,28 @@ export class StateTimeCard extends LitElement {
     }
 
     /** A part that stands for an entity, which takes tap, hold and double tap, or the part alone with no tap. */
-    private tappable(entity: string, content: TemplateResult, part: string, style = ""): TemplateResult {
-        if (!isTappable(this.config!)) return html`<div class=${part} style=${style}>${content}</div>`;
+    private tappable(entity: string | undefined, content: TemplateResult, part: string, style = ""): TemplateResult {
+        if (!entity || !isTappable(this.config!)) return html`<div class=${part} style=${style}>${content}</div>`;
         const gestures = this.gesturesFor(entity);
         return html`<div
             class="${part} tap"
             style=${style}
             role="button"
             tabindex="0"
-            @pointerdown=${(event: PointerEvent) => gestures.pointerDown(event)}
+            @pointerdown=${(event: PointerEvent) => {
+                // A press on the info button, or one selecting an ID in its popup, is no hold of the part.
+                if (!(event.target as Element).closest(".look-ids-button, .look-ids")) gestures.pointerDown(event);
+            }}
             @pointerup=${() => gestures.pointerUp()}
             @pointercancel=${() => gestures.pointerUp()}
             @pointerleave=${() => gestures.pointerUp()}
             @click=${() => gestures.click()}
-            @keydown=${(event: KeyboardEvent) => (event.key === "Enter" || event.key === " ") && (event.preventDefault(), gestures.click())}
+            @keydown=${(event: KeyboardEvent) => {
+                // A key pressed on a button inside the part is the button's.
+                if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+                event.preventDefault();
+                gestures.click();
+            }}
         >
             ${content}
         </div>`;
@@ -888,7 +968,7 @@ export class StateTimeCard extends LitElement {
     }
 
     private dateText(time: number, options: Intl.DateTimeFormatOptions): string {
-        return new Intl.DateTimeFormat(this.language(), { ...options, timeZone: this.hass?.config?.time_zone }).format(new Date(time));
+        return formatterOf(this.language(), this.hass?.config?.time_zone, options).format(new Date(time));
     }
 
     private clock(time: number): string {
@@ -917,6 +997,7 @@ export class StateTimeCard extends LitElement {
         lookPills,
         lookPlot,
         lookTip,
+        lookMessage,
         lookLine,
         css`
             :host {
@@ -943,10 +1024,6 @@ export class StateTimeCard extends LitElement {
                 padding: 0;
                 gap: 0;
                 overflow: visible;
-            }
-            .empty {
-                font-size: 13px;
-                color: var(--secondary-text-color);
             }
             .swatch {
                 flex: none;
@@ -1076,6 +1153,10 @@ export class StateTimeCard extends LitElement {
                 min-width: 0;
                 overflow: hidden;
                 text-overflow: ellipsis;
+            }
+            /* The info button keeps the name's line as high as without it. */
+            .tile-name .look-ids-button {
+                margin: -4px 0;
             }
             .tile-time {
                 height: ${TILE.time}px;

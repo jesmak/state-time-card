@@ -27,7 +27,7 @@ import {
 import type { ItemRow, Text } from "./editor-parts";
 import type { HomeAssistant } from "./hass";
 import { browserLanguage, translate } from "./localize/localize";
-import { DEFAULT_RANGE, FIGURES_STYLES, LAYOUTS, PARTS, RANGES } from "./types";
+import { DEFAULT_ICON, DEFAULT_RANGE, FIGURES_STYLES, LAYOUTS, PARTS, RANGES } from "./types";
 import type { Layout, Part, StateConfig, StateTimeCardConfig } from "./types";
 
 interface SchemaEntry {
@@ -84,6 +84,7 @@ function restSchema(layout: Layout, shown: Part[], text: Text): unknown[] {
 
 const DEFAULTS: Record<string, unknown> = {
     layout: "full",
+    icon: DEFAULT_ICON,
     figures: "tiles",
     show_share: true,
     show_average: true,
@@ -99,6 +100,8 @@ export function formData(config: StateTimeCardConfig): Record<string, unknown> {
 export function configFromForm(data: Record<string, unknown>, states: StateTimeCardConfig["states"]): StateTimeCardConfig {
     const { shown, ...rest } = data;
     const config: Record<string, unknown> = { ...rest, states };
+    // A cleared icon is none, as an icon left out is the default.
+    config.icon ??= "";
     if (Array.isArray(shown)) {
         const hide = hiddenOf(PARTS, PARTS, shown as string[], config.hide as string[] | undefined);
         if (hide.length) config.hide = hide;
@@ -108,7 +111,6 @@ export function configFromForm(data: Record<string, unknown>, states: StateTimeC
     const days = Number(config.days);
     if (!days || days === DEFAULT_RANGE) delete config.days;
     else config.days = days;
-    if (!config.icon) delete config.icon;
     // A cleared title is unset, which brings the default back. A space is kept, as it is the way to have none.
     if (!config.title) delete config.title;
     return config as unknown as StateTimeCardConfig;

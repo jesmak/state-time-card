@@ -40,15 +40,20 @@ export interface StatisticRow {
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
-/** A formatter per time zone and options, made once: making one costs far more than using it, and a card asks for thousands. */
-function formatter(timeZone: string | undefined, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
-    const key = `${timeZone ?? ""}|${JSON.stringify(options)}`;
+/** A formatter per language, time zone and options, made once: making one costs far more than using it, and a card asks for thousands. */
+export function formatterOf(language: string, timeZone: string | undefined, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+    const key = `${language}|${timeZone ?? ""}|${JSON.stringify(options)}`;
     let format = formatters.get(key);
     if (!format) {
-        format = new Intl.DateTimeFormat("en-CA", { timeZone, hourCycle: "h23", ...options });
+        format = new Intl.DateTimeFormat(language, { ...options, timeZone });
         formatters.set(key, format);
     }
     return format;
+}
+
+/** A formatter whose parts are read as numbers, so its language is always the same. */
+function formatter(timeZone: string | undefined, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+    return formatterOf("en-CA", timeZone, { hourCycle: "h23", ...options });
 }
 
 function part(parts: Intl.DateTimeFormatPart[], type: string): string {
@@ -134,11 +139,19 @@ export function changesOf(answer: Record<string, Array<Record<string, unknown>>>
  */
 export function segmentsOf(changes: Change[], from: number, to: number, counted: string[]): Segment[] {
     const segments: Segment[] = [];
-    changes.forEach((change, index) => {
+    // Starts at the last change before the stretch, found by halving, as a range asks for each of its days in turn.
+    let first = 0;
+    for (let after = changes.length; after - first > 1;) {
+        const middle = (first + after) >> 1;
+        if (changes[middle]!.time <= from) first = middle;
+        else after = middle;
+    }
+    for (let index = first; index < changes.length && changes[index]!.time < to; index++) {
+        const change = changes[index]!;
         const start = Math.max(change.time, from);
         const end = Math.min(changes[index + 1]?.time ?? to, to);
         if (end <= start) {
-            return;
+            continue;
         }
         const state = counted.includes(change.state) ? change.state : null;
         const last = segments[segments.length - 1];
@@ -147,7 +160,7 @@ export function segmentsOf(changes: Change[], from: number, to: number, counted:
         } else {
             segments.push({ start, end, state });
         }
-    });
+    }
     return segments;
 }
 

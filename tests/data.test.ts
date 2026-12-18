@@ -86,6 +86,29 @@ describe("segmentsOf", () => {
         ]);
     });
 
+    it("gives the same as going through every change, wherever the window opens", () => {
+        const hour = 3_600_000;
+        const names = ["on", "off", "idle"];
+        // Two changes at the same moment too, as at index 20 and 21.
+        const long = Array.from({ length: 50 }, (_, index) => ({
+            time: (index > 20 ? index - 1 : index) * hour,
+            state: names[index % 3]!,
+        }));
+        const plain = (from: number, to: number) =>
+            long.flatMap(({ time, state }, index) => {
+                const start = Math.max(time, from);
+                const end = Math.min(long[index + 1]?.time ?? to, to);
+                return end > start ? [{ start, end, state: state === "idle" ? null : state }] : [];
+            });
+        // From before the first change to after the last, on a change and between two.
+        for (let from = -2 * hour; from <= 52 * hour; from += hour / 2) {
+            for (const length of [0.25, 1, 5]) {
+                const to = from + length * hour;
+                expect(segmentsOf(long, from, to, ["on", "off"])).toEqual(plain(from, to));
+            }
+        }
+    });
+
     it("leaves out the time before the first change", () => {
         expect(segmentsOf(changes.slice(1), at("2026-11-24T00:00:00"), at("2026-11-24T09:30:00"), ["seisoo"])).toEqual([
             { start: at("2026-11-24T09:00:00"), end: at("2026-11-24T09:30:00"), state: "seisoo" },

@@ -146,6 +146,133 @@ describe("asking the recorder", () => {
     });
 });
 
+describe("what the card says", () => {
+    const type = "custom:state-time-card";
+    const midnight = startOfDay(Date.now(), "UTC");
+    const draw = async (config: Partial<StateTimeCardConfig>, extra: object = {}) => {
+        const card = document.createElement("state-time-card") as StateTimeCard;
+        card.setConfig({ type, ...config } as StateTimeCardConfig);
+        card.hass = {
+            states: {
+                "switch.tv": { entity_id: "switch.tv", state: "off", last_changed: "", attributes: { friendly_name: "TV" } },
+                "sensor.tv_on": { entity_id: "sensor.tv_on", state: "2", attributes: { unit_of_measurement: "h" } },
+            },
+            config: { time_zone: "UTC" },
+            language: "en",
+        } as unknown as HomeAssistant;
+        Object.assign(card, extra);
+        document.body.append(card);
+        await card.updateComplete;
+        const root = card.shadowRoot as ShadowRoot;
+        return { card, root, text: (selector: string) => root.querySelector(selector)?.textContent?.replace(/\s+/g, " ").trim() };
+    };
+    const tv = { entity: "switch.tv", states: ["on"] };
+    const changes = [
+        { time: midnight - DAY, state: "on" },
+        { time: midnight - DAY + HOUR, state: "off" },
+    ];
+
+    it("asks for an entity, then for states, under its icon and title alone", async () => {
+        const { root, text } = await draw({ title: "Desk" });
+        expect(text(".look-message-words")).toBe("Select an entity in the card's settings");
+        expect(text(".look-title")).toBe("Desk");
+        expect(root.querySelector(".date, .chart, .tiles")).toBeNull();
+        const stateless = await draw({ entity: "switch.tv", states: [] });
+        expect(stateless.text(".look-message-words")).toBe("Add the states to count in the card's settings");
+        expect(stateless.text(".look-title")).toBe("TV");
+    });
+
+    it("keeps a missing entity's ID behind the info button, in the line too", async () => {
+        for (const layout of ["full", "line"] as const) {
+            const { root, text } = await draw({ ...tv, entity: "switch.gone", layout });
+            expect(text(".look-message-words")).toBe("Entity not found");
+            expect(text(".look-ids")).toBe("switch.gone");
+            expect(root.querySelector(".look-title")?.textContent ?? "").toBe("");
+            expect(!!root.querySelector(".look-beside")).toBe(layout === "line");
+        }
+    });
+
+    it("marks a state whose counter is missing, which then opens nothing", async () => {
+        const states = [
+            { state: "on", counter: "sensor.gone" },
+            { state: "off", counter: "sensor.tv_on" },
+        ];
+        for (const figures of ["tiles", "list"] as const) {
+            const { root } = await draw({ ...tv, states, figures }, { changes });
+            const parts = [...root.querySelectorAll(figures === "tiles" ? ".tile" : ".list .row")];
+            expect(parts.map((part) => [part.querySelector(".look-ids")?.textContent?.trim(), part.matches(".tap")]).sort()).toEqual([
+                [undefined, true],
+                ["sensor.gone", false],
+            ]);
+        }
+    });
+
+    it("leaves a key on the line's info button to the button", async () => {
+        const { card, root } = await draw({ ...tv, layout: "line", states: [{ state: "on", counter: "sensor.gone" }] }, { changes });
+        const acted = vi.fn();
+        card.addEventListener("hass-action", acted);
+        const press = (target: Element) => target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        press(root.querySelector(".look-ids-button")!);
+        expect(acted).not.toHaveBeenCalled();
+        press(root.querySelector(".look-line")!);
+        expect(acted).toHaveBeenCalledOnce();
+    });
+
+    it("takes a long press on the line as a hold, but not one on the info button or its popup", async () => {
+        const states = [{ state: "on", counter: "sensor.gone" }];
+        const { card, root } = await draw({ ...tv, layout: "line", states, hold_action: { action: "toggle" } }, { changes });
+        const acted = vi.fn();
+        card.addEventListener("hass-action", acted);
+        vi.useFakeTimers();
+        try {
+            const press = (selector: string) => {
+                const part = root.querySelector(selector)!;
+                part.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+                vi.advanceTimersByTime(2000);
+                part.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+            };
+            press(".look-ids-button ha-icon");
+            press(".look-ids div");
+            expect(acted).not.toHaveBeenCalled();
+            press(".look-line-main");
+            expect(acted).toHaveBeenCalledOnce();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("says in the plot that there is no data or no answer, and nothing while it waits", async () => {
+        expect((await draw(tv)).root.querySelector(".look-message")).toBeNull();
+        expect((await draw(tv, { changes: [] })).text(".look-plot")).toBe("No data from this time");
+        expect((await draw(tv, { failed: true })).text(".look-plot")).toBe("The history is not available right now");
+        expect((await draw(tv, { failed: true, changes })).root.querySelector(".look-message")).toBeNull();
+    });
+
+    it("has an icon of its own in both layouts, and none when it is blank", async () => {
+        for (const layout of ["full", "line"] as const) {
+            const disc = async (icon?: string) =>
+                (await draw({ ...tv, layout, icon }, { changes })).root.querySelector(".look-disc ha-icon");
+            expect((await disc())!.getAttribute("icon")).toBe("mdi:timer-outline");
+            expect(await disc(" ")).toBeNull();
+        }
+    });
+
+    it("works the days out again only when what they come from changes", async () => {
+        const { card, root, text } = await draw(tv, { changes });
+        const count = vi.spyOn(card as unknown as { series: () => unknown }, "series");
+        Object.assign(card, { tip: { x: 1, y: 1, lines: [] } });
+        await card.updateComplete;
+        expect(count).not.toHaveBeenCalled();
+        Object.assign(card, { changes: [{ time: midnight - DAY, state: "on" }], now: midnight + 2 * HOUR });
+        await card.updateComplete;
+        expect(count).toHaveBeenCalledOnce();
+        expect(text(".tile-time")).toBe("2h00min");
+        Object.assign(card, { range: 30 });
+        await card.updateComplete;
+        expect(root.querySelectorAll(".day")).toHaveLength(30);
+    });
+});
+
 describe("durationParts", () => {
     it("rounds to the minute and carries a full hour", () => {
         expect(durationParts(7.15)).toEqual({ hours: 7, minutes: 9 });
@@ -215,7 +342,7 @@ describe("the card's height", () => {
     const gridRows = (card: StateTimeCard) => card.getGridOptions().rows;
 
     it("takes the rows its parts need, or the rows given, never under the least", () => {
-        expect(make({}).getGridOptions()).toMatchObject({ rows: 6, min_rows: 6, min_columns: 12 });
+        expect(make({}).getGridOptions()).toMatchObject({ rows: 6, min_rows: 6, min_columns: 12, max_columns: 12 });
         expect(gridRows(make({ rows: 9 }))).toBe(9);
         expect(gridRows(make({ rows: 2 }))).toBe(6);
     });
@@ -237,7 +364,7 @@ describe("the card's height", () => {
     });
 
     it("locks the line to one row", () => {
-        expect(make({ layout: "line", rows: 4 }).getGridOptions()).toMatchObject({ rows: 1, min_rows: 1, max_rows: 1 });
+        expect(make({ layout: "line", rows: 4 }).getGridOptions()).toMatchObject({ rows: 1, min_rows: 1, max_rows: 1, max_columns: 12 });
     });
 });
 
@@ -249,8 +376,9 @@ describe("the card's checks", () => {
         expect(() => card().setConfig({ ...base, row_step: "half" })).toThrow(/row_step/);
     });
 
-    it("refuses no states, a range it doesn't offer, and rows or a height that aren't a positive number", () => {
-        expect(() => card().setConfig({ ...base, states: [] })).toThrow();
+    it("refuses a range it doesn't offer, and rows or a height that aren't a positive number", () => {
+        expect(() => card().setConfig({ ...base, states: "on" } as unknown as StateTimeCardConfig)).toThrow();
+        expect(() => card().setConfig({ ...base, icon: 5 } as unknown as StateTimeCardConfig)).toThrow();
         expect(() => card().setConfig({ ...base, days: 7 })).toThrow();
         expect(() => card().setConfig({ ...base, rows: 0 })).toThrow();
         expect(() => card().setConfig({ ...base, height: "376" } as unknown as StateTimeCardConfig)).toThrow();
@@ -282,14 +410,20 @@ describe("the editor", () => {
         expect(configFromForm({ ...formData(config), title: " " }, config.states)).toHaveProperty("title", " ");
     });
 
-    it("leaves out the defaults and an icon cleared", () => {
+    it("shows the default icon, and keeps a cleared one as none", () => {
+        expect(formData(config)).toHaveProperty("icon", "mdi:timer-outline");
+        expect(configFromForm(formData(config), config.states)).not.toHaveProperty("icon");
+        expect(configFromForm({ ...formData(config), icon: undefined }, config.states)).toHaveProperty("icon", "");
+        expect(formData({ ...config, icon: "" })).toHaveProperty("icon", "");
+    });
+
+    it("leaves out the defaults", () => {
         const value = {
             ...formData(config),
             days: "14",
             shown: ["figures", "timeline", "chart"],
             figures: "tiles",
             day_arrows: false,
-            icon: "",
         };
         expect(configFromForm(value, ["on"])).toEqual({ type: "custom:state-time-card", entity: "sensor.desk", states: ["on"] });
     });

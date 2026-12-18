@@ -33,6 +33,7 @@ export interface StateTimeCardConfig extends LovelaceCardConfig, ActionsConfig {
     states: Array<string | StateConfig>;
     layout?: Layout;
     title?: string;
+    /** The icon before the title and at the line's start, `DEFAULT_ICON` when left out. An empty one is no icon. */
     icon?: string;
     /** The range the bars open at. */
     days?: number;
@@ -48,6 +49,13 @@ export interface StateTimeCardConfig extends LovelaceCardConfig, ActionsConfig {
     rows?: number;
     /** The card's height in pixels, for a dashboard fitted by the pixel. */
     height?: number;
+}
+
+export const DEFAULT_ICON = "mdi:timer-outline";
+
+/** The icon the card draws, or an empty string for none. */
+export function iconOf({ icon }: Pick<StateTimeCardConfig, "icon">): string {
+    return (icon ?? DEFAULT_ICON).trim();
 }
 
 /** The ranges offered for the bars, in days. */

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { DAY, HOUR, startOfDay } from "../src/data";
+import { DAY, HOUR, MINUTE, startOfDay } from "../src/data";
 import type { Change } from "../src/data";
 import { configFromForm, formData, seenStates, tidyState } from "../src/editor";
 import type { HomeAssistant } from "../src/hass";
@@ -133,6 +133,30 @@ describe("asking the recorder", () => {
         card.remove();
     });
 
+    it("asks for the new day 90 seconds after midnight, once the recorder has the last hour's statistics", async () => {
+        const midnight = startOfDay(Date.now(), "UTC") + DAY;
+        /** The calls after a card shown `before` midnight has had two of the minute's ticks. */
+        const callsAfterTwoTicks = async (before: number) => {
+            vi.useFakeTimers({ toFake: ["setInterval", "Date"], now: midnight - before });
+            try {
+                const { calls, callWS } = recorder();
+                const card = mount(callWS, midnight - HOUR);
+                await settle();
+                calls[0]!.answer([{ s: "off", lu: (midnight - HOUR) / 1000 }]);
+                await settle();
+                vi.advanceTimersByTime(2 * MINUTE);
+                await settle();
+                card.remove();
+                return calls.length;
+            } finally {
+                vi.useRealTimers();
+            }
+        };
+        // The last tick 89 seconds past midnight, and then 95.
+        expect(await callsAfterTwoTicks(31_000)).toBe(1);
+        expect(await callsAfterTwoTicks(25_000)).toBe(2);
+    });
+
     it("doesn't ask over and over a recorder that doesn't answer", async () => {
         const { calls, callWS } = recorder();
         const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -260,7 +284,7 @@ describe("what the card says", () => {
     it("works the days out again only when what they come from changes", async () => {
         const { card, root, text } = await draw(tv, { changes });
         const count = vi.spyOn(card as unknown as { series: () => unknown }, "series");
-        Object.assign(card, { tip: { x: 1, y: 1, lines: [] } });
+        Object.assign(card, { tip: { lines: [] } });
         await card.updateComplete;
         expect(count).not.toHaveBeenCalled();
         Object.assign(card, { changes: [{ time: midnight - DAY, state: "on" }], now: midnight + 2 * HOUR });
@@ -270,6 +294,36 @@ describe("what the card says", () => {
         Object.assign(card, { range: 30 });
         await card.updateComplete;
         expect(root.querySelectorAll(".day")).toHaveLength(30);
+    });
+
+    it("keeps the past days while changes are only added, and works them out again when what they come from changes", async () => {
+        const { card } = await draw(tv, { changes });
+        const kept = card as unknown as { past?: object; counted: { series: Array<{ hours: Array<number | null> }> } };
+        const redraw = async (extra: object) => {
+            Object.assign(card, { now: midnight + 3 * HOUR, ...extra });
+            await card.updateComplete;
+            return kept.counted.series[0]!.hours.slice(-2);
+        };
+        const pastAfter = async (extra: object) => {
+            const before = kept.past;
+            expect(before).toBeDefined();
+            await redraw(extra);
+            return kept.past === before ? "kept" : "worked out again";
+        };
+        const added = [...changes, { time: midnight + HOUR, state: "on" }];
+        expect(await pastAfter({ changes: added })).toBe("kept");
+        expect(await redraw({})).toEqual([1, 2]);
+        expect(await pastAfter({ now: midnight + 4 * HOUR })).toBe("kept");
+        const answer = [
+            { time: midnight - DAY, state: "on" },
+            { time: midnight - DAY + 3 * HOUR, state: "off" },
+        ];
+        expect(await pastAfter({ changes: answer })).toBe("worked out again");
+        expect(await redraw({})).toEqual([3, 0]);
+        expect(await pastAfter({ counterRows: {} })).toBe("worked out again");
+        expect(await pastAfter({ hass: { ...card.hass, config: { time_zone: "Europe/Helsinki" } } })).toBe("worked out again");
+        expect(await pastAfter({ config: { type, ...tv, states: ["off"] } })).toBe("worked out again");
+        expect(await pastAfter({ now: midnight + DAY + HOUR })).toBe("worked out again");
     });
 });
 

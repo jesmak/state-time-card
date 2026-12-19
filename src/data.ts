@@ -248,6 +248,12 @@ export function mergeChanges(fetched: Change[], current: Change[]): Change[] {
     return [...fetched, ...current.filter((change) => change.time > last)];
 }
 
+/** Whether `changes` are the ones `before` held with only newer ones added after them, so the days before those are as they were. */
+export function onlyAdded(before: Change[] | undefined, changes: Change[] | undefined): boolean {
+    if (!before || !changes) return before === changes;
+    return before.every((change, index) => changes[index] === change);
+}
+
 /** The hours a duration sensor's value stands for, by its unit. Home Assistant's History Stats counts in hours. */
 export function toHours(value: number, unit: unknown): number {
     switch (unit) {

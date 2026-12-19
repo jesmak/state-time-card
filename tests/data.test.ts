@@ -13,6 +13,7 @@ import {
     lastDays,
     mergeChanges,
     needsFetch,
+    onlyAdded,
     nextSelection,
     segmentsOf,
     startOfDay,
@@ -259,6 +260,30 @@ describe("mergeChanges", () => {
             { time: 300, state: "off" },
         ];
         expect(mergeChanges(fetched, current)).toEqual([...fetched, { time: 220, state: "on" }, { time: 300, state: "off" }]);
+    });
+});
+
+describe("onlyAdded", () => {
+    const first = { time: 1, state: "on" };
+    const second = { time: 2, state: "off" };
+    const third = { time: 3, state: "on" };
+
+    it("holds for the same changes, or with newer ones appended", () => {
+        expect(onlyAdded([first, second], [first, second])).toBe(true);
+        expect(onlyAdded([first], [first, second, third])).toBe(true);
+        expect(onlyAdded([], [first])).toBe(true);
+    });
+
+    it("fails for changes cut short or with one replaced, even by an equal copy", () => {
+        expect(onlyAdded([first, second], [first])).toBe(false);
+        expect(onlyAdded([first, second], [first, third])).toBe(false);
+        expect(onlyAdded([first, second], [{ ...first }, second])).toBe(false);
+    });
+
+    it("holds without changes on either side only when both have none", () => {
+        expect(onlyAdded(undefined, undefined)).toBe(true);
+        expect(onlyAdded(undefined, [first])).toBe(false);
+        expect(onlyAdded([first], undefined)).toBe(false);
     });
 });
 

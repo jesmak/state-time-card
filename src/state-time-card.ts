@@ -30,6 +30,7 @@ import {
     mergeChanges,
     needsFetch,
     nextSelection,
+    onlyAdded,
     segmentsOf,
     startOfDay,
 } from "./data";
@@ -54,6 +55,11 @@ interface CardRegistration {
 const REFRESH_INTERVAL = 15 * MINUTE;
 /** How often today's figures and timeline move on between the entity's own changes. */
 const TICK_INTERVAL = MINUTE;
+/**
+ * How long after midnight the new day's fetch waits. The recorder writes an ended hour's statistics in its five-minute
+ * task, 10 seconds past the hour, and storing them takes a moment more, so a counter's yesterday is whole only then.
+ */
+const STATISTICS_DELAY = 90_000;
 /** Every how many days a date is written under the bars, counting back from today. */
 const LABEL_EVERY: Record<number, number> = { 14: 2, 30: 5, 60: 10, 90: 15 };
 /** The bars' grid lines are this many hours apart. */
@@ -98,8 +104,6 @@ interface Series extends CountedState {
 
 /** What a popup shows: a heading and a line a state, or one line for a stretch of the timeline. */
 interface Tip {
-    x: number;
-    y: number;
     heading?: string;
     lines: Array<{ fill?: string; name: string; value: string }>;
 }
@@ -160,9 +164,22 @@ export class StateTimeCard extends LitElement {
     @state() private timeFont = TIME_FONT.most;
     @state() private averageFont = AVERAGE_FONT.most;
     @state() private tip?: Tip;
+    /** Where the pointer is in the card, which the popup follows without the card being drawn again. */
+    private tipAt = { x: 0, y: 0 };
 
-    /** The range's days with each state's hours, kept until what they come from changes, as a pointer's every move draws the card again. */
+    /** The range's days with each state's hours, kept until what they come from changes, as a pointer moving to another bar draws the card again. */
     private counted?: { days: Day[]; series: Series[] };
+    /**
+     * The past days' hours from the history and the counters, kept until a fetch, a new day or another configuration:
+     * the clock and the entity's new changes move only today's.
+     */
+    private past?: {
+        key: string;
+        changes?: Change[];
+        counterRows: Record<string, StatisticRow[]>;
+        history: Array<Array<number | null>>;
+        counters: Array<Array<number | null> | null>;
+    };
     /** What the last answers were asked for, to know when to ask again. */
     private asked?: Asked;
     private fetching = false;
@@ -256,7 +273,10 @@ export class StateTimeCard extends LitElement {
     public connectedCallback(): void {
         super.connectedCallback();
         this.timers = [
-            window.setInterval(() => (this.now = Date.now()), TICK_INTERVAL),
+            window.setInterval(() => {
+                this.now = Date.now();
+                this.load();
+            }, TICK_INTERVAL),
             window.setInterval(() => this.load(true), REFRESH_INTERVAL),
         ];
         this.load();
@@ -311,6 +331,8 @@ export class StateTimeCard extends LitElement {
     protected updated(changed: PropertyValues): void {
         if (changed.has("hass") || changed.has("config") || changed.has("range")) this.load();
         if (changed.has("selected") || changed.has("changes")) this.loadDay();
+        // A popup changes nothing that is measured.
+        if (changed.size === 1 && changed.has("tip")) return;
         const card = this.renderRoot.querySelector("ha-card");
         if (card) this.resizer?.observe(card);
         this.measureSoon();
@@ -421,7 +443,11 @@ export class StateTimeCard extends LitElement {
         const counters = states.map((entry) => entry.counter).filter((id): id is string => Boolean(id));
         const now = Date.now();
         const days = lastDays(range, now, timeZone);
-        const wanted = { key: `${config.entity}|${counters.join(",")}`, from: startOfDay(days[0]!.time, timeZone), day: days.at(-1)!.day };
+        const wanted = {
+            key: `${config.entity}|${counters.join(",")}`,
+            from: startOfDay(days[0]!.time, timeZone),
+            day: dayFormatter(timeZone)(now - STATISTICS_DELAY),
+        };
         if (!force && !needsFetch(this.asked, wanted)) return;
         this.fetching = true;
         try {
@@ -540,17 +566,34 @@ export class StateTimeCard extends LitElement {
     private series(entity: HassEntity, days: Day[]): Series[] {
         const hass = this.hass as HomeAssistant;
         const timeZone = hass.config?.time_zone;
-        return statesOf(this.config as StateTimeCardConfig).map((entry) => {
-            const history = this.changes ? hoursFromHistory(this.changes, entry.state, days, this.now, timeZone) : days.map(() => null);
+        const entries = statesOf(this.config as StateTimeCardConfig);
+        const changes = this.changes;
+        const hoursOf = (state: string, of: Day[]) =>
+            changes ? hoursFromHistory(changes, state, of, this.now, timeZone) : of.map(() => null);
+        const key = JSON.stringify([timeZone, days.map((day) => day.day), entries]);
+        let past = this.past;
+        if (!past || past.key !== key || past.counterRows !== this.counterRows || !onlyAdded(past.changes, changes)) {
+            past = {
+                key,
+                changes,
+                counterRows: this.counterRows,
+                history: entries.map((entry) => hoursOf(entry.state, days.slice(0, -1))),
+                counters: entries.map((entry) =>
+                    entry.counter ? hoursFromCounter(this.counterRows[entry.counter] ?? [], days, null, timeZone) : null,
+                ),
+            };
+            this.past = past;
+        }
+        const { history, counters } = past;
+        return entries.map((entry, index) => {
+            const hours = [...history[index]!, ...hoursOf(entry.state, days.slice(-1))];
+            const counter = counters[index];
+            // Today's total is the counter's own state, as its statistics reach only to the last full hour.
+            const live = entry.counter ? counterNow(hass, entry.counter) : null;
             return {
                 ...entry,
                 name: this.stateName(entity, entry),
-                hours: entry.counter
-                    ? filled(
-                          hoursFromCounter(this.counterRows[entry.counter] ?? [], days, counterNow(hass, entry.counter), timeZone),
-                          history,
-                      )
-                    : history,
+                hours: counter ? filled(live === null ? counter : [...counter.slice(0, -1), live], hours) : hours,
             };
         });
     }
@@ -918,12 +961,23 @@ export class StateTimeCard extends LitElement {
     }
 
     /** A popup by a mouse's pointer, kept inside the card. A touch has none, as a bar's tap shows its day. */
-    private showTip(event: PointerEvent, tip: Omit<Tip, "x" | "y">): void {
+    private showTip(event: PointerEvent, tip: Tip): void {
         if (event.pointerType !== "mouse") return;
         const card = this.renderRoot.querySelector<HTMLElement>("ha-card");
         if (!card) return;
         const box = card.getBoundingClientRect();
-        this.tip = { ...tip, x: event.clientX - box.left, y: event.clientY - box.top };
+        this.tipAt = { x: event.clientX - box.left, y: event.clientY - box.top };
+        const shown = this.renderRoot.querySelector<HTMLElement>(".look-tip");
+        if (shown && JSON.stringify(tip) === JSON.stringify(this.tip)) shown.setAttribute("style", this.tipStyle(card));
+        else this.tip = tip;
+    }
+
+    private tipStyle(card: HTMLElement | null): string {
+        const { x, y } = this.tipAt;
+        const width = card?.clientWidth ?? 0;
+        // Above the pointer, to its right, or to its left past the card's middle.
+        const side = x > width / 2 ? `right: ${width - x + 12}px` : `left: ${x + 12}px`;
+        return `${side}; bottom: ${(card?.clientHeight ?? 0) - y + 10}px`;
     }
 
     private readonly hideTip = (): void => {
@@ -933,11 +987,7 @@ export class StateTimeCard extends LitElement {
     private renderTip(): TemplateResult | typeof nothing {
         const tip = this.tip;
         if (!tip) return nothing;
-        const card = this.renderRoot.querySelector<HTMLElement>("ha-card");
-        const width = card?.clientWidth ?? 0;
-        // Above the pointer, to its right, or to its left past the card's middle.
-        const side = tip.x > width / 2 ? `right: ${width - tip.x + 12}px` : `left: ${tip.x + 12}px`;
-        return html`<div class="look-tip" style="${side}; bottom: ${(card?.clientHeight ?? 0) - tip.y + 10}px">
+        return html`<div class="look-tip" style=${this.tipStyle(this.renderRoot.querySelector<HTMLElement>("ha-card"))}>
             ${tip.heading ? html`<div class="tip-heading">${tip.heading}</div>` : nothing}
             ${tip.lines.map(
                 (line) =>

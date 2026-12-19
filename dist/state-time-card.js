@@ -799,6 +799,10 @@ function mergeChanges(fetched, current) {
   const last = fetched[fetched.length - 1]?.time ?? -Infinity;
   return [...fetched, ...current.filter((change) => change.time > last)];
 }
+function onlyAdded(before, changes) {
+  if (!before || !changes) return before === changes;
+  return before.every((change, index) => changes[index] === change);
+}
 function toHours(value, unit) {
   switch (unit) {
     case "d":
@@ -2181,6 +2185,7 @@ function spareOf(spare, gaps) {
 // src/state-time-card.ts
 var REFRESH_INTERVAL = 15 * MINUTE;
 var TICK_INTERVAL = MINUTE;
+var STATISTICS_DELAY = 9e4;
 var LABEL_EVERY = { 14: 2, 30: 5, 60: 10, 90: 15 };
 var GRID_HOURS = 4;
 var NARROW_PX = 400;
@@ -2233,6 +2238,8 @@ var StateTimeCard = class extends i4 {
     this.legendFits = true;
     this.timeFont = TIME_FONT.most;
     this.averageFont = AVERAGE_FONT.most;
+    /** Where the pointer is in the card, which the popup follows without the card being drawn again. */
+    this.tipAt = { x: 0, y: 0 };
     this.fetching = false;
     this.timers = [];
     this.resizer = typeof ResizeObserver === "undefined" ? void 0 : new ResizeObserver(() => this.measureSoon());
@@ -2303,7 +2310,10 @@ var StateTimeCard = class extends i4 {
   connectedCallback() {
     super.connectedCallback();
     this.timers = [
-      window.setInterval(() => this.now = Date.now(), TICK_INTERVAL),
+      window.setInterval(() => {
+        this.now = Date.now();
+        this.load();
+      }, TICK_INTERVAL),
       window.setInterval(() => this.load(true), REFRESH_INTERVAL)
     ];
     this.load();
@@ -2347,6 +2357,7 @@ var StateTimeCard = class extends i4 {
   updated(changed) {
     if (changed.has("hass") || changed.has("config") || changed.has("range")) this.load();
     if (changed.has("selected") || changed.has("changes")) this.loadDay();
+    if (changed.size === 1 && changed.has("tip")) return;
     const card = this.renderRoot.querySelector("ha-card");
     if (card) this.resizer?.observe(card);
     this.measureSoon();
@@ -2439,7 +2450,11 @@ var StateTimeCard = class extends i4 {
     const counters = states.map((entry) => entry.counter).filter((id) => Boolean(id));
     const now = Date.now();
     const days = lastDays(range, now, timeZone);
-    const wanted = { key: `${config.entity}|${counters.join(",")}`, from: startOfDay(days[0].time, timeZone), day: days.at(-1).day };
+    const wanted = {
+      key: `${config.entity}|${counters.join(",")}`,
+      from: startOfDay(days[0].time, timeZone),
+      day: dayFormatter(timeZone)(now - STATISTICS_DELAY)
+    };
     if (!force && !needsFetch(this.asked, wanted)) return;
     this.fetching = true;
     try {
@@ -2544,15 +2559,32 @@ var StateTimeCard = class extends i4 {
   series(entity, days) {
     const hass = this.hass;
     const timeZone = hass.config?.time_zone;
-    return statesOf(this.config).map((entry) => {
-      const history = this.changes ? hoursFromHistory(this.changes, entry.state, days, this.now, timeZone) : days.map(() => null);
+    const entries = statesOf(this.config);
+    const changes = this.changes;
+    const hoursOf = (state, of) => changes ? hoursFromHistory(changes, state, of, this.now, timeZone) : of.map(() => null);
+    const key = JSON.stringify([timeZone, days.map((day) => day.day), entries]);
+    let past = this.past;
+    if (!past || past.key !== key || past.counterRows !== this.counterRows || !onlyAdded(past.changes, changes)) {
+      past = {
+        key,
+        changes,
+        counterRows: this.counterRows,
+        history: entries.map((entry) => hoursOf(entry.state, days.slice(0, -1))),
+        counters: entries.map(
+          (entry) => entry.counter ? hoursFromCounter(this.counterRows[entry.counter] ?? [], days, null, timeZone) : null
+        )
+      };
+      this.past = past;
+    }
+    const { history, counters } = past;
+    return entries.map((entry, index) => {
+      const hours = [...history[index], ...hoursOf(entry.state, days.slice(-1))];
+      const counter = counters[index];
+      const live = entry.counter ? counterNow(hass, entry.counter) : null;
       return {
         ...entry,
         name: this.stateName(entity, entry),
-        hours: entry.counter ? filled(
-          hoursFromCounter(this.counterRows[entry.counter] ?? [], days, counterNow(hass, entry.counter), timeZone),
-          history
-        ) : history
+        hours: counter ? filled(live === null ? counter : [...counter.slice(0, -1), live], hours) : hours
       };
     });
   }
@@ -2880,15 +2912,21 @@ var StateTimeCard = class extends i4 {
     const card = this.renderRoot.querySelector("ha-card");
     if (!card) return;
     const box = card.getBoundingClientRect();
-    this.tip = { ...tip, x: event.clientX - box.left, y: event.clientY - box.top };
+    this.tipAt = { x: event.clientX - box.left, y: event.clientY - box.top };
+    const shown = this.renderRoot.querySelector(".look-tip");
+    if (shown && JSON.stringify(tip) === JSON.stringify(this.tip)) shown.setAttribute("style", this.tipStyle(card));
+    else this.tip = tip;
+  }
+  tipStyle(card) {
+    const { x: x2, y: y3 } = this.tipAt;
+    const width = card?.clientWidth ?? 0;
+    const side = x2 > width / 2 ? `right: ${width - x2 + 12}px` : `left: ${x2 + 12}px`;
+    return `${side}; bottom: ${(card?.clientHeight ?? 0) - y3 + 10}px`;
   }
   renderTip() {
     const tip = this.tip;
     if (!tip) return A;
-    const card = this.renderRoot.querySelector("ha-card");
-    const width = card?.clientWidth ?? 0;
-    const side = tip.x > width / 2 ? `right: ${width - tip.x + 12}px` : `left: ${tip.x + 12}px`;
-    return b2`<div class="look-tip" style="${side}; bottom: ${(card?.clientHeight ?? 0) - tip.y + 10}px">
+    return b2`<div class="look-tip" style=${this.tipStyle(this.renderRoot.querySelector("ha-card"))}>
             ${tip.heading ? b2`<div class="tip-heading">${tip.heading}</div>` : A}
             ${tip.lines.map(
       (line) => b2`<div class="tip-line">

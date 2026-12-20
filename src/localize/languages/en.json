@@ -1,7 +1,7 @@
 {
     "common": {
         "name": "State time card",
-        "description": "How much of each day an entity spent in each state, the day's timeline and a bar chart.",
+        "description": "How much of each day an entity spent in each state, the day's timeline and a bar chart",
         "no_entity": "Select an entity in the card's settings",
         "no_states": "Add the states to count in the card's settings",
         "invalid_days": "The range must be 14, 30, 60 or 90 days",

@@ -1,7 +1,7 @@
 {
     "common": {
         "name": "Tilojen aikakortti",
-        "description": "Kuinka suuren osan kustakin päivästä entiteetti vietti kussakin tilassa, päivän aikajana ja pylväskaavio.",
+        "description": "Kuinka suuren osan kustakin päivästä entiteetti vietti kussakin tilassa, päivän aikajana ja pylväskaavio",
         "no_entity": "Valitse entiteetti kortin asetuksista",
         "no_states": "Lisää laskettavat tilat kortin asetuksista",
         "invalid_days": "Jakson pitää olla 14, 30, 60 tai 90 päivää",

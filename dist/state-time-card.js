@@ -1111,7 +1111,7 @@ var editorListStyle = /* @__PURE__ */ (() => i`
 var en_default = {
   common: {
     name: "State time card",
-    description: "How much of each day an entity spent in each state, the day's timeline and a bar chart.",
+    description: "How much of each day an entity spent in each state, the day's timeline and a bar chart",
     no_entity: "Select an entity in the card's settings",
     no_states: "Add the states to count in the card's settings",
     invalid_days: "The range must be 14, 30, 60 or 90 days",
@@ -1182,7 +1182,7 @@ var en_default = {
 var fi_default = {
   common: {
     name: "Tilojen aikakortti",
-    description: "Kuinka suuren osan kustakin p\xE4iv\xE4st\xE4 entiteetti vietti kussakin tilassa, p\xE4iv\xE4n aikajana ja pylv\xE4skaavio.",
+    description: "Kuinka suuren osan kustakin p\xE4iv\xE4st\xE4 entiteetti vietti kussakin tilassa, p\xE4iv\xE4n aikajana ja pylv\xE4skaavio",
     no_entity: "Valitse entiteetti kortin asetuksista",
     no_states: "Lis\xE4\xE4 laskettavat tilat kortin asetuksista",
     invalid_days: "Jakson pit\xE4\xE4 olla 14, 30, 60 tai 90 p\xE4iv\xE4\xE4",

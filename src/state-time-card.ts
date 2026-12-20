@@ -598,7 +598,7 @@ export class StateTimeCard extends LitElement {
         });
     }
 
-    /** The header: the title, which opens the entity, and the day shown, between arrows that step through the days when asked for. */
+    /** The header: the title and the day shown, between arrows that step through the days when asked for. */
     private renderHeader(entity: HassEntity, days: Day[], shown: number): TemplateResult {
         const config = this.config as StateTimeCardConfig;
         const title = titleOf(config, this.entityName(entity));
@@ -612,7 +612,7 @@ export class StateTimeCard extends LitElement {
         };
         return html`<div class="look-header">
             ${this.disc()}
-            ${title ? this.tappable(config.entity, html`<span class="look-title">${title}</span>`, "title") : html`<span class="look-title"></span>`}
+            <span class="look-title" title=${title || nothing}>${title}</span>
             ${
                 arrows
                     ? html`<div class="stepper">
@@ -1098,15 +1098,7 @@ export class StateTimeCard extends LitElement {
                 outline-offset: 1px;
             }
 
-            /* The header: a title that opens the entity, and the day at its right. */
-            .title {
-                flex: 1 1 auto;
-                min-width: 0;
-                display: flex;
-                margin: 0 -6px;
-                padding: 0 6px;
-                border-radius: 8px;
-            }
+            /* The header's day, at the title's right. */
             .date {
                 flex: none;
                 font-size: 13px;
@@ -1510,11 +1502,8 @@ export class StateTimeCard extends LitElement {
             }
 
             @media (hover: hover) {
-                .title.tap:hover,
                 .arrow:not(:disabled):hover {
                     background: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
-                }
-                .arrow:not(:disabled):hover {
                     color: var(--primary-text-color);
                 }
                 /* A tile is filled already, so it answers with its border. */

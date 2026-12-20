@@ -57,12 +57,12 @@ Every option can be set in the card's visual editor, except `rows` and `height`,
 | `show_average`      | boolean | Shows each state's daily average over the range                                                                | true                |
 | `day_arrows`        | boolean | Arrows beside the date that step through the days, while the day's figures are shown                           | false               |
 | `days`              | number  | The range the bars open at, 14, 30, 60 or 90 days. The pills on the card switch between them                   | `14`                |
-| `tap_action`        | object  | What tapping the title, a figure or the line does, as for Home Assistant's own cards                           | `action: more-info` |
+| `tap_action`        | object  | What tapping a figure or the line does, as for Home Assistant's own cards                                      | `action: more-info` |
 | `hold_action`       | object  | What holding them does                                                                                         | none                |
 | `double_tap_action` | object  | What a double tap does                                                                                         | none                |
 
-A tap on the title or the line acts on the entity. A tap on a state's figure acts on its counter, or on the entity when
-the state has none. A tap on a bar shows its day instead.
+A tap on the line acts on the entity. A tap on a state's figure acts on its counter, or on the entity when the state has
+none. A tap on a bar shows its day instead.
 
 ### Options set in YAML only
 
